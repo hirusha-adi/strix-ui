@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import {
   ArrowDown, ArrowUp, ArrowUpToLine, Check, ChevronLeft, ChevronRight, FileUp,
-  LoaderCircle, Play, RefreshCw, Trash2, X,
+  LoaderCircle, PauseCircle, Play, RefreshCw, Trash2, X,
 } from 'lucide-react'
 import Papa from 'papaparse'
 import { runHref } from './model'
@@ -24,6 +24,7 @@ export interface QueueState {
   maxConcurrent: number
   jobs: QueueJob[]
   worker: { running: boolean, pid: number | null }
+  safety?: { blocked: boolean; activeRuns: { id: string; target: string; status: string }[]; reason?: string }
 }
 
 const active = new Set(['starting', 'running'])
@@ -63,6 +64,8 @@ function QueuePager({ name, total, page, change }: {
 function sameQueue(a: QueueState | null, b: QueueState) {
   if (!a || a.maxConcurrent !== b.maxConcurrent ||
     a.worker.running !== b.worker.running || a.worker.pid !== b.worker.pid ||
+    a.safety?.blocked !== b.safety?.blocked || a.safety?.reason !== b.safety?.reason ||
+    JSON.stringify(a.safety?.activeRuns) !== JSON.stringify(b.safety?.activeRuns) ||
     a.jobs.length !== b.jobs.length) return false
   return a.jobs.every((job, index) => {
     const next = b.jobs[index]
@@ -339,12 +342,25 @@ export function Launch({ directory, onChange }: { directory: string, onChange: (
       <div className="launch-section-heading launch-queue-heading">
         <div><h2 id="queue-title">Queue</h2>
           <p>{queue?.worker.running ? `Worker active · PID ${queue.worker.pid}` : 'Worker offline'}
-            {queue && ` · ${inProgress.length} of ${queue.maxConcurrent} slots in use`}</p></div>
+            {queue && ` · ${inProgress.length} active · launches wait for an empty scan directory`}</p></div>
         <button className="action square" aria-label="Refresh queue" title="Refresh queue" disabled={refreshing}
           onClick={() => refresh(true)}><RefreshCw size={16} className={refreshing ? 'spin' : ''} /></button>
       </div>
       {actionError && <p className="launch-alert" role="alert">{actionError}</p>}
       {error && <p className="launch-alert" role="alert">{error}</p>}
+      {!!queued.length && queue?.safety?.blocked && <div className="launch-wait-note" role="status">
+        <PauseCircle size={18} />
+        <div><strong>Waiting for the current scan to finish</strong>
+          <p>No new Kitty window will open while a Strix run is active in this scan directory.</p>
+          {!!queue.safety.activeRuns.length && <div className="inline">
+            {queue.safety.activeRuns.map((run, index) => run.id ?
+              <a key={run.id + index} href={runHref(run.id, 'logs')}>
+                {run.target || run.id} · {label(run.status)}
+              </a> : <span key={index}>{run.target || 'Strix process'} · {label(run.status)}</span>)}
+          </div>}
+          {queue.safety.reason && <small>{queue.safety.reason}</small>}
+        </div>
+      </div>}
       {!queue ? <div className="card launch-placeholder">Loading queue…</div> : <>
         {inProgress.length > 0 && <div className="launch-group">
           <h3>In progress <span>{inProgress.length}</span></h3>
@@ -399,11 +415,11 @@ export function QueueSettings() {
   }
   return <section className="card launch-settings" aria-labelledby="launch-settings-title">
     <div className="launch-section-heading">
-      <div><h2 id="launch-settings-title">Scan queue</h2><p>Controls how many Strix runs start at once.</p></div>
+      <div><h2 id="launch-settings-title">Scan queue</h2><p>Queued scans wait until no Strix run is active in this directory.</p></div>
       <a href="#/launch" className="action">View queue <ChevronRight size={15} /></a>
     </div>
     <label className="launch-settings-row" htmlFor="launch-concurrency">
-      <span><strong>Maximum simultaneous runs</strong><small>Queued targets start when a slot opens.</small></span>
+      <span><strong>Maximum simultaneous runs</strong><small>Saved ceiling. The active-scan safety check currently starts only one queued scan at a time.</small></span>
       <select id="launch-concurrency" className="form-control form-control-caret" disabled={!queue || saving}
         value={queue?.maxConcurrent ?? 1} onChange={event => void updateLimit(Number(event.target.value))}>
         {Array.from({ length: 16 }, (_, n) => n + 1).map(n =>

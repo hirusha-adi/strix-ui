@@ -19,13 +19,13 @@ For a command available from any directory, run `npm link` in this checkout afte
 
 ## Launching scans
 
-Open **New scan**, enter one domain, URL, repository, or local path per line, then choose **Queue scans**. You can also import a text or CSV file. Edit **Base command** to set the Strix executable and options for that batch; the field remembers your choice in this browser. The default is `strix -n`. Put `{target}` in the command where each target belongs. A command ending in `--target` or `-t` receives the target there; otherwise `--target <target>` is appended. Commands are parsed into arguments and launched directly, without a shell. The first waiting target starts when a slot is available. Use a waiting job's arrow button to move it to the top. Settings controls how many managed scans run at once, from 1 through 16.
+Open **New scan**, enter one domain, URL, repository, or local path per line, then choose **Queue scans**. You can also import a text or CSV file. Edit **Base command** to set the Strix executable and options for that batch; the field remembers your choice in this browser. The default is `strix -n`. Put `{target}` in the command where each target belongs. A command ending in `--target` or `-t` receives the target there; otherwise `--target <target>` is appended. Commands are parsed into arguments and launched directly, without a shell. Use a waiting job's arrow button to move it to the top.
 
 By default, each target runs as a separate `strix -n --target <target>` command in its own Kitty window. The command runs from the **directory above the selected `strix_runs` folder**, so results go into that folder. Launching requires the selected folder to be named `strix_runs`. Relative local paths resolve from the same parent directory. The default headless mode lets queued scans finish without waiting for interactive input. Kitty retains the window after the command exits.
 
-The queue manager runs as a detached process. Closing the web server or browser does not stop running scans or queued work. Restart the viewer with the same `strix_runs` directory to see the latest state. Queue data lives in that folder's hidden `.strix-ui` directory. You can remove only jobs that have not started.
+The queue manager runs as a detached process. Closing the web server or browser does not stop running scans or queued work. Restart the viewer with the same `strix_runs` directory to see the latest state. Queue jobs and settings are stored in `<parent>/.strix-ui-queue.sqlite`, directly beside the selected `strix_runs` folder. Existing jobs in `strix_runs/.strix-ui/queue.json` are imported into the database on first use. You can remove only jobs that have not started.
 
-The concurrency limit applies to scans started by the queue. Scans started elsewhere are still visible in the dashboard, but their processes are not counted by the queue manager. The queue starts jobs in order. Two queued scans of the same target run one after the other so their result folders can be matched reliably. A separately started scan of that same target at the same moment may make the match ambiguous.
+Before opening a Kitty window, the queue checks all runs in the selected `strix_runs` folder, including scans started outside this UI. On Linux it also checks Strix processes launched from the folder's parent directory, covering the short period before a new run folder appears. It waits while any scan is active, then launches the top waiting target. This safety rule makes queued launches serial even if a higher concurrency ceiling is saved in Settings. New scan shows which active run is holding the queue. A run left marked as running can keep the queue waiting until its status is corrected.
 
 ## Browsing results
 
@@ -53,14 +53,14 @@ All API requests use JSON on `127.0.0.1`. There is no authentication. Open **Loc
 | `GET /api/runs/{runId}/log` | Read up to 64 KiB from the end of `strix.log`. |
 | `GET /api/runs/{runId}/log/search` | Search the full log with `q`, `level`, `from`, `to`, `offset`, and `limit`. |
 | `GET /api/runs/{runId}/agents` | Page through agent events with `agent`, `q`, `type`, `order`, `offset`, and `limit`. |
-| `GET /api/queue` | Read queue settings, worker state, and all jobs. |
+| `GET /api/queue` | Read queue settings, worker state, safety blockers, and all jobs. |
 | `GET /api/jobs` | List all queued, active, and finished jobs. |
 | `GET /api/jobs/{jobId}` | Read a job and its associated run progress. |
 | `POST /api/jobs` | Queue one `target` or an array of `targets`, with optional `baseCommand`. |
 | `PATCH /api/jobs/{jobId}` | Move a waiting job with `toIndex`, where 0 is the top. |
 | `DELETE /api/jobs/{jobId}` | Remove a waiting job. |
-| `GET /api/settings` | Read concurrency and worker status. |
-| `PATCH /api/settings` | Set `maxConcurrent`, from 1 through 16. |
+| `GET /api/settings` | Read concurrency, worker status, and safety blockers. |
+| `PATCH /api/settings` | Save `maxConcurrent`, from 1 through 16; active-scan safety still permits only one queued launch at a time. |
 
 ```sh
 curl -s http://127.0.0.1:4173/api/queue

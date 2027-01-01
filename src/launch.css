@@ -61,6 +61,14 @@
 .launch-alert, .launch-success { margin: 0; border-radius: 6px; padding: 11px 13px; font-size: 12.5px; }
 .launch-alert { border: 1px solid #683333; background: #281818; color: #ffa2a2; }
 .launch-success { border: 1px solid #404040; background: #1b1b1b; color: #ddd; }
+.launch-wait-note { display: flex; align-items: flex-start; gap: 11px; margin-bottom: 18px;
+  border: 1px solid #3c4658; background: #11161e; color: #dbe8fa; border-radius: 8px; padding: 14px; }
+.launch-wait-note > svg { flex: none; color: #84aeed; margin-top: 1px; }
+.launch-wait-note strong { font-size: 13px; }
+.launch-wait-note p, .launch-wait-note small { display: block; color: #aab9cd; font-size: 12px; line-height: 1.5; margin-top: 4px; }
+.launch-wait-note .inline { margin-top: 7px; }
+.launch-wait-note :is(a,.inline span) { font-size: 12px; overflow-wrap: anywhere; }
+.launch-wait-note a { text-decoration: underline; text-underline-offset: 2px; }
 .launch-settings { padding: 22px; gap: 20px; }
 .launch-settings .launch-section-heading { padding-bottom: 18px; border-bottom: 1px solid var(--border); }
 .launch-settings-row { justify-content: space-between; gap: 24px; font-size: 13px; }

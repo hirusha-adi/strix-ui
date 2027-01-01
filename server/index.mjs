@@ -134,7 +134,7 @@ export function createApp(directory, assets = dist) {
       }
       if (pathname === '/api/settings' && req.method === 'GET') {
         const queue = await readQueue(directory)
-        return json(res, { maxConcurrent: queue.maxConcurrent, worker: queue.worker })
+        return json(res, { maxConcurrent: queue.maxConcurrent, worker: queue.worker, safety: queue.safety })
       }
       if (pathname === '/api/jobs' && req.method === 'GET') {
         return json(res, { jobs: (await readQueue(directory)).jobs })

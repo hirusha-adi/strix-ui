@@ -60,14 +60,14 @@ export function ApiGuide({ data }: { data: Index }) {
     ['GET', base + '/log', 'Log output', 'Returns up to 64 KiB. Pass nextOffset as offset and reuse fileId to read later output. Replace your text when reset is true.'],
     ['GET', base + '/log/search', 'Search full log', 'Search every recorded line. Filter with q, level, from, and to; page with offset and limit. Reuse fileId to detect log replacement.'],
     ['GET', base + '/agents', 'Agent timeline', 'Page through agent messages and tool events. Filter with agent, q, type, and order; page with offset and limit. Request event and start to read a long message.'],
-    ['GET', '/api/queue', 'Queue', 'Current jobs, worker status, and maximum concurrent scans.'],
+    ['GET', '/api/queue', 'Queue', 'Current jobs, worker status, saved concurrency ceiling, and safety.activeRuns holding queued launches.'],
     ['GET', '/api/jobs', 'Jobs', 'All queued, active, and finished jobs.'],
     ['POST', '/api/jobs', 'Add targets', 'Adds each target with an optional baseCommand. Use {target} in the command, end with --target, or let the app append --target.', '{"targets":["example.com","./my-app"],"baseCommand":"strix -n --scan-mode quick"}'],
     ['GET', '/api/jobs/{jobId}', 'Job progress', 'Returns queue state for one job and the associated Strix run progress when available.'],
     ['PATCH', '/api/jobs/{jobId}', 'Move queued job', 'Move a queued job to the front with toIndex 0.', '{"toIndex":0}'],
     ['DELETE', '/api/jobs/{jobId}', 'Remove queued job', 'Removes a job that has not started.'],
-    ['GET', '/api/settings', 'Queue settings', 'Current concurrency limit and queue worker status.'],
-    ['PATCH', '/api/settings', 'Concurrency', 'Sets the number of scans allowed to run at once.', '{"maxConcurrent":2}'],
+    ['GET', '/api/settings', 'Queue settings', 'Saved concurrency ceiling, worker status, and active-scan safety blockers.'],
+    ['PATCH', '/api/settings', 'Concurrency', 'Saves the ceiling. The safety gate still waits until no Strix scan is active before starting a queued target.', '{"maxConcurrent":2}'],
   ]
   return <div className="preferences guide">
     <h1>Local API</h1>

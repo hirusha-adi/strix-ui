@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  Activity, AlertTriangle, ArrowUpRight, CalendarDays, ChevronRight, CircleDashed, Layers, LayoutGrid,
+  Activity, AlertTriangle, ArrowDownUp, ArrowUpRight, CalendarDays, ChevronRight, CircleDashed, Layers, LayoutGrid,
   List, ScanLine, ShieldAlert, Star,
 } from 'lucide-react'
 import {
@@ -88,11 +88,11 @@ function RunTable({ runs, route, href, starred, toggleStar }: {
           onClick={event => { event.stopPropagation(); toggleStar(run.id) }}>
           <Star size={16} fill={starred.has(run.id) ? 'currentColor' : 'none'} /></button>
           <RunLabel run={run} href={href(run)} /></div></td>
-        <td><Status value={run.status} /></td>
-        <td className="mode-col"><Mode run={run} /></td>
-        <td><FindingCount findings={run.findings} /></td>
-        <td className="date-col"><Stamp time={run.startTime} /></td>
-        <td className="duration-col">{duration(run)}</td>
+        <td><span className="mobile-run-field-label">Status</span><Status value={run.status} /></td>
+        <td className="mode-col"><span className="mobile-run-field-label">Mode</span><Mode run={run} /></td>
+        <td><span className="mobile-run-field-label">Findings</span><FindingCount findings={run.findings} /></td>
+        <td className="date-col"><span className="mobile-run-field-label">Started</span><Stamp time={run.startTime} /></td>
+        <td className="duration-col"><span className="mobile-run-field-label">Duration</span>{duration(run)}</td>
         <td className="go-col"><ChevronRight size={18} /></td>
       </tr>)}</tbody>
     </table>
@@ -183,6 +183,15 @@ export function Runs({ runs, route, directory }: { runs: Run[]; route: Route; di
         <button aria-label="List view" title="List view" aria-pressed={!grid} onClick={() => update({ view: '' })}><List size={18} /></button>
         <button aria-label="Grid view" title="Grid view" aria-pressed={grid} onClick={() => update({ view: 'grid' })}><LayoutGrid size={17} /></button>
       </div>
+    </div>
+    <div className="mobile-run-sort" role="group" aria-label="Sort runs">
+      <Filter label="Sort runs" value={sort || 'started'}
+        options={[["started", "Started"], ["target", "Target"], ["findings", "Findings"], ["duration", "Duration"]]}
+        onChange={sort => update({ sort: sort || 'started' })} />
+      <button type="button" className="action" aria-label="Reverse run sort"
+        onClick={() => update({ order: dir === -1 ? 'asc' : 'desc' })}>
+        <ArrowDownUp size={16} />{dir === -1 ? 'Descending' : 'Ascending'}
+      </button>
     </div>
     <div className="run-extra-filters">
       <Filter label="Any date" icon={<CalendarDays size={16} />} value={range || (customDates ? 'custom' : '')}

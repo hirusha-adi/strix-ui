@@ -36,11 +36,12 @@ export function Sidebar({ data, current, runId }: { data?: Index; current: strin
   return <>
     <div className="mobile-bar">
       <a href="#/runs" className="brand"><img src="/strix.svg" alt="" />Strix</a>
-      <button aria-label="Open navigation" onClick={() => setOpen(true)}><PanelLeftOpen size={18} /></button>
+      <button aria-label="Open navigation" aria-expanded={open} aria-controls="mobile-sidebar"
+        onClick={() => setOpen(true)}><PanelLeftOpen size={18} /></button>
     </div>
     {collapsed && <button aria-label="Show sidebar" className="open-sidebar" onClick={toggle}><PanelLeftOpen size={18} /></button>}
     {open && <button className="sidebar-overlay" aria-label="Close overlay" onClick={() => setOpen(false)} />}
-    <aside className="sidebar" data-collapsed={collapsed} data-open={open}
+    <aside id="mobile-sidebar" className="sidebar" data-collapsed={collapsed} data-open={open}
       onClick={event => { if ((event.target as Element).closest('a')) setOpen(false) }}>
       <div className="side-brand">
         <a href="#/runs" className="brand"><img src="/strix.svg" alt="" />Strix</a>

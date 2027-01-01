@@ -72,6 +72,11 @@
   .launch-actions, .launch-open { margin-left: auto; }
   .launch-input-footer { flex-wrap: wrap; }
 }
+@media (max-width: 1060px) and (pointer: coarse) {
+  .launch-actions .action { min-width: 44px; min-height: 44px; width: 44px; height: 44px; }
+  .launch-settings-row select { min-height: 44px; }
+  .launch-job-main strong { white-space: normal; overflow-wrap: anywhere; }
+}
 @media (max-width: 490px) {
   .launch-heading { align-items: flex-start; flex-direction: column; }
   .launch-compose-bottom { align-items: flex-start; flex-direction: column; }

@@ -6,6 +6,7 @@
 .trend-heading p, .trend-undated { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
 .trend-heading > strong { flex: none; font-size: 22px; line-height: 1.1; }
 .trend-heading > strong span { display: block; color: var(--muted); font-size: 11px; font-weight: 460; margin-top: 4px; }
+.trend-plot { position: relative; min-width: 0; }
 .trend-scroll { overflow-x: auto; overflow-y: hidden; min-width: 0; scrollbar-color: #555 transparent; scrollbar-width: thin; }
 .trend-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .trend-chart { display: grid; position: relative; width: 100%; height: 156px;
@@ -26,7 +27,7 @@
 .trend-y-label { position: absolute; z-index: 2; left: 4px; color: #a5a5a5; font: 10px/1.4 var(--mono);
   background: #0b0b0bbf; padding: 1px 3px; pointer-events: none; }
 .trend-y-max { top: 2px; }
-.trend-y-zero { bottom: 2px; }
+.trend-y-zero { bottom: 21px; }
 .trend-axis { justify-content: space-between; gap: 8px; color: var(--muted); font: 10px/1.5 var(--mono); padding: 5px 2px 0; }
 .trend-swipe { margin: -8px 0 0; color: var(--muted); font-size: 11px; text-align: right; }
 .trend-selection { justify-content: space-between; gap: 8px 18px; flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: 13px; }

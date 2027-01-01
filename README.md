@@ -17,9 +17,7 @@ Open [http://127.0.0.1:4173](http://127.0.0.1:4173). To use another port, add `-
 
 ## Browse scans
 
-- See every run, its status and findings, and an hourly vulnerability timeline for the last 24 hours.
-- Open a run to follow live logs, search findings, compare repeated scans, read reports and coverage, explore agent activity, and preview or download files.
-- Search, filter, sort, and page through results on desktop or mobile.
+The dashboard reads your selected scan directory directly. Open any run to explore its results.
 
 ![Strix UI Scan runs page with an hourly vulnerability timeline](docs/strix-ui-dashboard.png)
 
@@ -36,3 +34,13 @@ Queued and running scans continue if you close the browser or web server. Start 
 Open **Local API** in the sidebar for the endpoints used to list runs, check progress, and manage queued scans. The server listens on `127.0.0.1` and the API has no authentication.
 
 For file formats, scan lifecycle, queue behavior, and API examples, see the [detailed documentation](docs/README.md).
+
+## Features
+
+- **Scan dashboard:** Run status, severity totals, a line chart of vulnerabilities found each hour over the last 24 hours, date filters, and starred runs.
+- **Findings and comparisons:** Search and filter findings, inspect recorded revisions, and compare repeat scans with coverage-aware results.
+- **Live logs:** Follow or pause a running scan, jump to the latest output, and search the full log by text, level, or time.
+- **Run details:** Read reports, coverage, agent activity, notes, and tasks; preview or download Markdown, JSON, CSV, SARIF, and agent database files.
+- **Scan queue:** Paste or import targets, edit the Strix base command, reorder waiting jobs, and launch each scan in Kitty after the active scan completes.
+- **Local integration:** A persistent queue and JSON API for launching scans and checking progress, even after the web server has been restarted.
+- **Mobile support:** Browse results and manage the queue with the same features on phones and tablets.

@@ -11,6 +11,7 @@ import { type Index, useRoute, target } from './model'
 import { Empty, Loading } from './shared'
 import { Runs } from './Runs'
 import { Findings, Reports, RunDetail } from './Results'
+import { Launch } from './Launch'
 
 function useIndex(interval: number) {
   const [data, setData] = useState<Index>()
@@ -73,6 +74,7 @@ function App() {
       {!data ? !error && <Loading /> :
         section === 'settings' ? <Preferences directory={data.directory} interval={interval} setInterval={setIntervalSeconds} /> :
         section === 'api' ? <ApiGuide data={data} /> :
+        section === 'launch' ? <Launch directory={data.directory} onChange={() => refresh(true)} /> :
         id ? run ?
         <RunDetail key={run.id} route={route} run={run} refresh={refreshButton} /> :
         <Empty title="Run unavailable"><a href="#/runs">Back to scan runs</a></Empty> :

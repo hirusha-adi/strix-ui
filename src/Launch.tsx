@@ -1,0 +1,313 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
+import {
+  ArrowDown, ArrowUp, ArrowUpToLine, Check, ChevronRight, FileUp,
+  LoaderCircle, Play, RefreshCw, Trash2, X,
+} from 'lucide-react'
+import Papa from 'papaparse'
+import { runHref } from './model'
+import './launch.css'
+
+export interface QueueJob {
+  id: string
+  target: string
+  status: 'queued' | 'starting' | 'running' | 'completed' | 'failed' | 'cancelled' | string
+  createdAt: string
+  startedAt: string | null
+  endedAt: string | null
+  runId: string | null
+  error: string | null
+  position: number | null
+}
+
+export interface QueueState {
+  maxConcurrent: number
+  jobs: QueueJob[]
+  worker: { running: boolean, pid: number | null }
+}
+
+const active = new Set(['starting', 'running'])
+const done = new Set(['completed', 'failed', 'cancelled'])
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    cache: 'no-store',
+    ...init,
+    headers: init?.body ? { 'Content-Type': 'application/json', ...init.headers } : init?.headers,
+  })
+  const body = await response.json().catch(() => ({})) as { error?: string }
+  if (!response.ok) throw new Error(body.error || `Request failed (${response.status}).`)
+  return body as T
+}
+
+function targetsFromText(text: string) {
+  return text.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+}
+
+function targetsFromCSV(text: string) {
+  const rows = Papa.parse<string[]>(text, { skipEmptyLines: true }).data
+  if (!rows.length) return []
+  const columns = rows[0].map(s => s.toLowerCase().trim())
+  const index = columns.findIndex(s => ['target', 'targets', 'url', 'domain', 'path', 'repository'].includes(s))
+  const values = index < 0 ? rows : rows.slice(1)
+  return values.map(row => String(row[index < 0 ? 0 : index] || '').trim()).filter(Boolean)
+}
+
+function label(status: string) {
+  return status.charAt(0).toUpperCase() + status.slice(1).replaceAll('_', ' ')
+}
+
+function time(iso: string | null) {
+  if (!iso) return '—'
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString(undefined, {
+    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  })
+}
+
+function useQueue() {
+  const [queue, setQueue] = useState<QueueState | null>(null)
+  const [error, setError] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
+  const fetching = useRef(false)
+  const refresh = useCallback(async (visible = false) => {
+    if (fetching.current) return
+    fetching.current = true
+    if (visible) setRefreshing(true)
+    try {
+      setQueue(await api<QueueState>('/api/queue'))
+      setError('')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not read the queue.')
+    } finally {
+      fetching.current = false
+      if (visible) setRefreshing(false)
+    }
+  }, [])
+  useEffect(() => {
+    refresh()
+    const timer = window.setInterval(() => { if (!document.hidden) refresh() }, 3000)
+    return () => window.clearInterval(timer)
+  }, [refresh])
+  return { queue, setQueue, error, refresh, refreshing }
+}
+
+function Job({ job, queuedIndex, totalQueued, onAction, busy }: {
+  job: QueueJob
+  queuedIndex: number
+  totalQueued: number
+  busy: string
+  onAction: (job: QueueJob, action: 'top' | 'up' | 'down' | 'remove') => Promise<void>
+}) {
+  const queued = job.status === 'queued'
+  const busyHere = busy === job.id
+  return <div className="launch-job" data-status={job.status}>
+    <div className="launch-job-icon" aria-hidden>{queued ? String(queuedIndex + 1).padStart(2, '0') :
+      active.has(job.status) ? <LoaderCircle size={17} className="spin" /> :
+      job.status === 'completed' ? <Check size={17} /> : <X size={17} />}</div>
+    <div className="launch-job-main">
+      <strong title={job.target}>{job.target}</strong>
+      <span>{queued ? 'Waiting in queue' : (job.startedAt ? `Started ${time(job.startedAt)}` : `Added ${time(job.createdAt)}`)}
+        {job.endedAt && ` · Ended ${time(job.endedAt)}`}</span>
+      {job.error && <span className="launch-job-error" role="alert">{job.error}</span>}
+    </div>
+    <span className="launch-job-status" data-status={job.status}><i className="dot" />{label(job.status)}</span>
+    {queued ? <div className="launch-actions">
+      <button type="button" className="action square" disabled={busyHere || queuedIndex === 0} title="Move to top"
+        aria-label={`Move ${job.target} to top`} onClick={() => onAction(job, 'top')}><ArrowUpToLine size={15} /></button>
+      <button type="button" className="action square" disabled={busyHere || queuedIndex === 0} title="Move up"
+        aria-label={`Move ${job.target} up`} onClick={() => onAction(job, 'up')}><ArrowUp size={15} /></button>
+      <button type="button" className="action square" disabled={busyHere || queuedIndex === totalQueued - 1} title="Move down"
+        aria-label={`Move ${job.target} down`} onClick={() => onAction(job, 'down')}><ArrowDown size={15} /></button>
+      <button type="button" className="action square launch-danger" disabled={busyHere} title="Remove from queue"
+        aria-label={`Remove ${job.target} from queue`} onClick={() => onAction(job, 'remove')}><Trash2 size={15} /></button>
+    </div> : job.runId ? <a className="action launch-open" href={runHref(job.runId, active.has(job.status) ? 'logs' : 'findings')}>
+      Open run <ChevronRight size={15} />
+    </a> : null}
+  </div>
+}
+
+export function Launch({ directory, onChange }: { directory: string, onChange: () => void }) {
+  const { queue, setQueue, error, refresh, refreshing } = useQueue()
+  const [input, setInput] = useState('')
+  const [importError, setImportError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [dragging, setDragging] = useState(false)
+  const file = useRef<HTMLInputElement>(null)
+  const targets = useMemo(() => targetsFromText(input), [input])
+  const queued = queue?.jobs.filter(job => job.status === 'queued').sort((a, b) =>
+    (a.position ?? 0) - (b.position ?? 0)) || []
+  const inProgress = queue?.jobs.filter(job => active.has(job.status)) || []
+  const recent = queue?.jobs.filter(job => done.has(job.status)).slice().sort((a, b) =>
+    (b.endedAt || b.createdAt).localeCompare(a.endedAt || a.createdAt)).slice(0, 20) || []
+
+  async function importFile(selected?: File) {
+    if (!selected) return
+    setImportError('')
+    try {
+      const content = await selected.text()
+      const imported = selected.name.toLowerCase().endsWith('.csv') ? targetsFromCSV(content) : targetsFromText(content)
+      if (!imported.length) throw new Error('This file has no targets.')
+      setInput(previous => [previous.trim(), ...imported].filter(Boolean).join('\n'))
+      setNotice(`Added ${imported.length} ${imported.length === 1 ? 'target' : 'targets'} from ${selected.name}.`)
+    } catch (cause) {
+      setImportError(cause instanceof Error ? cause.message : 'Could not read this file.')
+    }
+  }
+
+  function onFileChange(event: ChangeEvent<HTMLInputElement>) {
+    void importFile(event.target.files?.[0])
+    event.target.value = ''
+  }
+
+  function onDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    setDragging(false)
+    void importFile(event.dataTransfer.files?.[0])
+  }
+
+  async function submit() {
+    if (!targets.length || submitting) return
+    setSubmitting(true)
+    setActionError('')
+    setNotice('')
+    try {
+      const response = await api<QueueState>('/api/jobs', {
+        method: 'POST', body: JSON.stringify({ targets }),
+      })
+      const count = targets.length
+      setQueue(response)
+      setNotice(`${count} ${count === 1 ? 'target was' : 'targets were'} added to the queue.`)
+      setInput('')
+      onChange()
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : 'Could not queue these targets.')
+    } finally { setSubmitting(false) }
+  }
+
+  async function jobAction(job: QueueJob, action: 'top' | 'up' | 'down' | 'remove') {
+    setBusy(job.id)
+    setActionError('')
+    try {
+      const current = queued.findIndex(item => item.id === job.id)
+      const next = action === 'top' ? 0 : action === 'up' ? current - 1 : current + 1
+      const response = await api<QueueState>('/api/jobs/' + encodeURIComponent(job.id),
+        action === 'remove' ? { method: 'DELETE' } : {
+          method: 'PATCH', body: JSON.stringify({ toIndex: next }),
+        })
+      setQueue(response)
+      await refresh()
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : 'Could not update this job.')
+    } finally { setBusy('') }
+  }
+
+  return <div className="launch-page">
+    <div className="launch-heading">
+      <div><h1>New scans</h1><p>Queue targets for Strix to scan.</p></div>
+      <a className="action" href="#/settings">Queue settings <ChevronRight size={15} /></a>
+    </div>
+    <section className="card launch-compose" aria-labelledby="launch-title">
+      <div className="launch-section-heading">
+        <div><h2 id="launch-title">Targets</h2><p>One domain, URL, or local path per line.</p></div>
+        <span>{targets.length} {targets.length === 1 ? 'target' : 'targets'}</span>
+      </div>
+      <div className={'launch-drop' + (dragging ? ' is-dragging' : '')}
+        onDragOver={event => { event.preventDefault(); setDragging(true) }}
+        onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false) }}
+        onDrop={onDrop}>
+        <textarea aria-label="Targets" value={input} onChange={event => setInput(event.target.value)}
+          placeholder={'example.org\nhttps://app.example.org\n/home/user/project'} spellCheck={false} rows={7} />
+        <div className="launch-input-footer">
+          <span>Paste targets or drop a text or CSV file here</span>
+          <input ref={file} type="file" accept=".txt,.csv,text/plain,text/csv" onChange={onFileChange} hidden />
+          <button type="button" className="action" onClick={() => file.current?.click()}><FileUp size={15} />Import list</button>
+        </div>
+      </div>
+      <div className="launch-compose-bottom">
+        <span>Runs use the parent of <code>{directory.split(/[\\/]/).pop() || 'strix_runs'}</code> as their working directory.</span>
+        <button type="button" className="action launch-primary" disabled={!targets.length || submitting} onClick={submit}>
+          {submitting ? <LoaderCircle size={16} className="spin" /> : <Play size={16} />}
+          {submitting ? 'Adding…' : `Queue ${targets.length || ''} ${targets.length === 1 ? 'scan' : 'scans'}`.replace('  ', ' ')}
+        </button>
+      </div>
+      {importError && <p className="launch-alert" role="alert">{importError}</p>}
+      {notice && <p className="launch-success" role="status">{notice}</p>}
+    </section>
+
+    <section className="launch-queue" aria-labelledby="queue-title">
+      <div className="launch-section-heading launch-queue-heading">
+        <div><h2 id="queue-title">Queue</h2>
+          <p>{queue?.worker.running ? `Worker active · PID ${queue.worker.pid}` : 'Worker offline'}
+            {queue && ` · ${inProgress.length} of ${queue.maxConcurrent} slots in use`}</p></div>
+        <button className="action square" aria-label="Refresh queue" title="Refresh queue" disabled={refreshing}
+          onClick={() => refresh(true)}><RefreshCw size={16} className={refreshing ? 'spin' : ''} /></button>
+      </div>
+      {actionError && <p className="launch-alert" role="alert">{actionError}</p>}
+      {error && <p className="launch-alert" role="alert">{error}</p>}
+      {!queue ? <div className="card launch-placeholder">Loading queue…</div> : <>
+        {inProgress.length > 0 && <div className="launch-group">
+          <h3>In progress <span>{inProgress.length}</span></h3>
+          <div className="card launch-list">{inProgress.map(job => <Job key={job.id} job={job}
+            queuedIndex={-1} totalQueued={queued.length} onAction={jobAction} busy={busy} />)}</div>
+        </div>}
+        <div className="launch-group">
+          <h3>Waiting <span>{queued.length}</span></h3>
+          {queued.length ? <div className="card launch-list">{queued.map((job, index) => <Job key={job.id} job={job}
+            queuedIndex={index} totalQueued={queued.length} onAction={jobAction} busy={busy} />)}</div> :
+            <div className="card launch-placeholder">No targets waiting. Add one above to start a run.</div>}
+        </div>
+        {recent.length > 0 && <div className="launch-group">
+          <h3>Recent <span>{recent.length}</span></h3>
+          <div className="card launch-list">{recent.map(job => <Job key={job.id} job={job}
+            queuedIndex={-1} totalQueued={queued.length} onAction={jobAction} busy={busy} />)}</div>
+        </div>}
+      </>}
+    </section>
+  </div>
+}
+
+export function QueueSettings() {
+  const { queue, setQueue, error, refresh } = useQueue()
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [message, setMessage] = useState('')
+  const running = queue?.jobs.filter(job => active.has(job.status)).length ?? 0
+  const waiting = queue?.jobs.filter(job => job.status === 'queued').length ?? 0
+  async function updateLimit(value: number) {
+    if (!Number.isInteger(value) || value < 1 || value > 16) return
+    setSaving(true)
+    setSaveError('')
+    setMessage('')
+    try {
+      setQueue(await api<QueueState>('/api/settings', { method: 'PATCH', body: JSON.stringify({ maxConcurrent: value }) }))
+      setMessage('Concurrency limit saved.')
+      await refresh()
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : 'Could not save the limit.')
+    } finally { setSaving(false) }
+  }
+  return <section className="card launch-settings" aria-labelledby="launch-settings-title">
+    <div className="launch-section-heading">
+      <div><h2 id="launch-settings-title">Scan queue</h2><p>Controls how many Strix runs start at once.</p></div>
+      <a href="#/launch" className="action">View queue <ChevronRight size={15} /></a>
+    </div>
+    <label className="launch-settings-row" htmlFor="launch-concurrency">
+      <span><strong>Maximum simultaneous runs</strong><small>Queued targets start when a slot opens.</small></span>
+      <select id="launch-concurrency" className="form-control form-control-caret" disabled={!queue || saving}
+        value={queue?.maxConcurrent ?? 1} onChange={event => void updateLimit(Number(event.target.value))}>
+        {Array.from({ length: 16 }, (_, n) => n + 1).map(n =>
+          <option key={n} value={n}>{n} {n === 1 ? 'run' : 'runs'}</option>)}
+      </select>
+    </label>
+    <div className="launch-settings-row"><span><strong>Queue worker</strong>
+      <small>{queue?.worker.running ? `Running as process ${queue.worker.pid}` : 'Offline'}</small></span>
+      <span>{running} active · {waiting} waiting</span>
+    </div>
+    {saveError && <p className="launch-alert" role="alert">{saveError}</p>}
+    {error && <p className="launch-alert" role="alert">{error}</p>}
+    {message && <p className="launch-success" role="status">{message}</p>}
+  </section>
+}

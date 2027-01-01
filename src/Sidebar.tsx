@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   ArrowLeftToLine, BookOpen, ChevronDown, CircleCheck, FileText, Folder,
-  History, PanelLeftOpen, ScanLine, Settings, ShieldAlert, X,
+  History, PanelLeftOpen, Play, ScanLine, Settings, ShieldAlert, X,
 } from 'lucide-react'
 import { openRunHref, target, type Index } from './model'
 import { CopyButton, Popover } from './shared'
@@ -9,6 +9,7 @@ import './sidebar.css'
 
 export const pages = [
   { id: 'runs', label: 'Scan runs', icon: ScanLine },
+  { id: 'launch', label: 'New scan', icon: Play },
   { id: 'findings', label: 'Findings', icon: ShieldAlert },
   { id: 'reports', label: 'Reports', icon: FileText },
 ]

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Folder, Radio, Terminal } from 'lucide-react'
 import { target, type Index } from './model'
 import { CopyButton } from './shared'
+import { QueueSettings } from './Launch'
 
 export function Preferences({ directory, interval, setInterval }: {
   directory: string; interval: number; setInterval: (seconds: number) => void
@@ -34,6 +35,7 @@ export function Preferences({ directory, interval, setInterval }: {
         </select>
       </label>
     </section>
+    <QueueSettings />
     <section className="card">
       <h2><Terminal size={17} />Display</h2>
       <label>Wrap log lines
@@ -52,25 +54,32 @@ export function ApiGuide({ data }: { data: Index }) {
   const [id, setId] = useState('')
   const selected = data.runs.find(run => run.id === id) || data.runs[0]
   const base = '/api/runs/' + (selected ? encodeURIComponent(selected.id) : '{runId}')
-  const endpoints = [
-    ['/api/runs', 'List runs', 'Returns the directory and all runs with their findings and file metadata.'],
-    [base + '/status', 'Run status', 'Use finished to check whether a run has ended. Check completed for successful completion and status for the recorded state.'],
-    [base + '/log', 'Log output', 'Returns up to 64 KiB from the end of strix.log. Pass nextOffset as offset and reuse fileId to read new text. If reset is true, replace the previous text.'],
+  const endpoints: [string, string, string, string, string?][] = [
+    ['GET', '/api/runs', 'List runs', 'The selected directory and run summaries with findings and file metadata.'],
+    ['GET', base + '/status', 'Run status', 'Use finished to check whether a run ended, and completed for a successful completion.'],
+    ['GET', base + '/log', 'Log output', 'Returns up to 64 KiB. Pass nextOffset as offset and reuse fileId to read later output. Replace your text when reset is true.'],
+    ['GET', '/api/queue', 'Queue', 'Current jobs, worker status, and maximum concurrent scans.'],
+    ['POST', '/api/jobs', 'Add targets', 'Adds each target to the persistent queue.', '{"targets":["example.com","./my-app"]}'],
+    ['GET', '/api/jobs/{jobId}', 'Job progress', 'Returns queue state for one job and the associated Strix run progress when available.'],
+    ['PATCH', '/api/jobs/{jobId}', 'Move queued job', 'Move a queued job to the front with toIndex 0.', '{"toIndex":0}'],
+    ['DELETE', '/api/jobs/{jobId}', 'Remove queued job', 'Removes a job that has not started.'],
+    ['PATCH', '/api/settings', 'Concurrency', 'Sets the number of scans allowed to run at once.', '{"maxConcurrent":2}'],
   ]
   return <div className="preferences guide">
     <h1>Local API</h1>
-    <p>Read-only JSON endpoints on <code>{location.origin}</code>. Local requests need no authentication.</p>
+    <p>JSON endpoints on <code>{location.origin}</code>. Local requests need no authentication.</p>
     {selected && <label>Example run
       <select className="form-control form-control-caret" value={selected.id} onChange={e => setId(e.target.value)}>
         {data.runs.map(run => <option value={run.id} key={run.id}>{target(run)} · {run.id}</option>)}
       </select>
     </label>}
-    {endpoints.map(([path, name, description]) =>
-      <section className="card" key={path}>
+    {endpoints.map(([method, path, name, description, body]) =>
+      <section className="card" key={method + path}>
         <h2>{name}</h2>
-        <div><code><b>GET</b> {path}</code>
+        <div><code><b>{method}</b> {path}</code>
           <CopyButton label="Copy URL" text={location.origin + path} /></div>
         <p>{description}</p>
+        {body && <pre>{body}</pre>}
       </section>)}
   </div>
 }

@@ -1,4 +1,4 @@
-![Strix UI, a local web UI for running and exploring Strix scans, with a dashboard preview](docs/strix-ui-hero.png)
+![Strix UI banner with a dashboard preview and geometric lines](docs/strix-ui-hero.png)
 
 # Strix UI
 

@@ -50,11 +50,30 @@ test('browses results and picks up new files in an initially empty directory', a
     entries: [{ surface: 'Example surface', outcome: 'reported' }],
     gaps: [{ risk_area: 'Example gap', kind: 'needs_follow_up' }],
   })
+  await write('.state/coverage.json', { example: {
+    surface: 'Example surface', risk_area: '', outcome: 'reported',
+    updated_at: '2027-01-01T12:00:00Z', agent_name: 'Agent B', evidence: 'Validated',
+    history: [{ outcome: 'needs_follow_up', recorded_at: '2027-01-01T11:00:00Z',
+      agent_name: 'Agent A', evidence: 'Earlier concern' }],
+  } })
   await write('.state/notes.json', { a: { title: 'First note', content: 'Note text' } })
   await write('test_objects.csv', 'id,name\n1,"Example, object"\n2,Other')
   await button('Refresh').click()
   await text('example.org').waitFor()
+  await page.getByRole('button', { name: 'Star example #1' }).click()
+  await page.getByRole('button', { name: 'Starred' }).click()
+  await page.getByLabel('Any date').selectOption('custom')
+  await page.getByLabel('Runs from date').fill(new Date().toISOString().slice(0, 10))
+  await page.getByPlaceholder('Search runs...').fill('example.org')
   await button('Grid view').click()
+  await page.locator('.run-tile').click()
+  await tab('Coverage').click()
+  await page.locator('.back-link').click()
+  assert.match(new URL(page.url()).hash, /star=1/)
+  assert.match(new URL(page.url()).hash, /range=custom/)
+  assert.match(new URL(page.url()).hash, /q=example.org/)
+  await page.reload()
+  assert.equal(await page.getByRole('button', { name: 'Unstar example #1' }).getAttribute('aria-pressed'), 'true')
   await page.locator('.run-tile').click()
   await text('Example run started').waitFor()
   await button('Pause').click()
@@ -97,6 +116,10 @@ test('browses results and picks up new files in an initially empty directory', a
   assert.equal(await page.locator('.prose img, .prose script').count(), 0)
   await tab('Coverage').click()
   await text('Example surface').waitFor()
+  await page.getByRole('button', { name: 'With history' }).click()
+  await text('Example surface').click()
+  await text('Assessment history').waitFor()
+  await text('Earlier concern').waitFor()
   await page.getByRole('button', { name: /Gaps/ }).click()
   await text('Example gap').waitFor()
   await tab('Activity').click()

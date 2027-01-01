@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { invalid, listRuns, openFile, runStatus } from './runs.mjs'
 import { readLog } from './log.mjs'
+import { readLogSearch } from './log-search.mjs'
+import { readAgentTimeline } from './agents.mjs'
 import { readTable } from './table.mjs'
 import { ensureWorker, readQueue, sendCommand } from './worker.mjs'
 
@@ -171,6 +173,18 @@ export function createApp(directory, assets = dist) {
       if (req.method !== 'GET' && req.method !== 'HEAD') throw invalid('Method not allowed', 405)
       if (pathname === '/api/runs') {
         return await jsonRows(res, { directory }, 'runs', await refresh())
+      }
+      const agentsRoute = pathname.match(/^\/api\/runs\/([^/]+)\/agents$/)
+      if (agentsRoute) {
+        const id = decodeURIComponent(agentsRoute[1])
+        checkRun(id)
+        return json(res, await readAgentTimeline(directory, id, searchParams))
+      }
+      const logSearchRoute = pathname.match(/^\/api\/runs\/([^/]+)\/log\/search$/)
+      if (logSearchRoute) {
+        const id = decodeURIComponent(logSearchRoute[1])
+        checkRun(id)
+        return json(res, await readLogSearch(directory, id, searchParams))
       }
       const progress = pathname.match(/^\/api\/runs\/([^/]+)\/(status|log)$/)
       if (progress) {

@@ -58,6 +58,8 @@ export function ApiGuide({ data }: { data: Index }) {
     ['GET', '/api/runs', 'List runs', 'The selected directory and run summaries with findings and file metadata.'],
     ['GET', base + '/status', 'Run status', 'Use finished to check whether a run ended, and completed for a successful completion.'],
     ['GET', base + '/log', 'Log output', 'Returns up to 64 KiB. Pass nextOffset as offset and reuse fileId to read later output. Replace your text when reset is true.'],
+    ['GET', base + '/log/search', 'Search full log', 'Search every recorded line. Filter with q, level, from, and to; page with offset and limit. Reuse fileId to detect log replacement.'],
+    ['GET', base + '/agents', 'Agent timeline', 'Page through agent messages and tool events. Filter with agent, q, type, and order; page with offset and limit. Request event and start to read a long message.'],
     ['GET', '/api/queue', 'Queue', 'Current jobs, worker status, and maximum concurrent scans.'],
     ['GET', '/api/jobs', 'Jobs', 'All queued, active, and finished jobs.'],
     ['POST', '/api/jobs', 'Add targets', 'Adds each target with an optional baseCommand. Use {target} in the command, end with --target, or let the app append --target.', '{"targets":["example.com","./my-app"],"baseCommand":"strix -n --scan-mode quick"}'],

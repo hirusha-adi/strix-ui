@@ -37,6 +37,16 @@
 .cov-details div { display: grid; grid-template-columns: 175px 1fr; gap: 12px; padding: 5px 0; overflow-wrap: anywhere; }
 .cov-details dt { color: var(--muted); font: 12px/1.7 var(--mono); }
 .cov-details dd { font-size: 13px; margin: 0; line-height: 1.65; white-space: pre-wrap; }
+.cov-history-filter[aria-pressed=true] { color: var(--accent); border-color: #777; }
+.cov-history { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 14px !important; }
+.cov-history ol { margin: 0; padding-left: 18px; }
+.cov-history li { padding: 5px 0 12px 8px; }
+.cov-history li + li { border-top: 1px solid var(--border); padding-top: 12px; }
+.cov-history li > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 0; }
+.cov-history li b { color: #91caa7; font-size: 11px; font-weight: 550; }
+.cov-history li time { color: var(--muted); font-size: 11px; }
+.cov-history li small { display: block; margin-top: 5px; color: var(--muted); }
+.cov-history li p { margin: 6px 0 0; white-space: pre-wrap; }
 @media (max-width: 1000px) {
   .cov-columns { grid-template-columns: minmax(0, 1fr) 186px 94px 16px; padding-inline: 16px; }
   .cov-list time span { display: block; margin-left: 0; }

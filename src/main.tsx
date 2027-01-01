@@ -77,7 +77,7 @@ function App() {
         section === 'api' ? <ApiGuide data={data} /> :
         section === 'launch' ? <Launch directory={data.directory} onChange={() => refresh(true)} /> :
         id ? run ?
-        <RunDetail key={run.id} route={route} run={run} refresh={refreshButton} /> :
+        <RunDetail key={run.id} route={route} run={run} runs={data.runs} refresh={refreshButton} /> :
         <Empty title="Run unavailable"><a href="#/runs">Back to scan runs</a></Empty> :
         <>
           <div className="page-heading">
@@ -91,7 +91,7 @@ function App() {
           </div>
           {section === 'findings' ? <Findings route={route} runs={data.runs} /> :
             section === 'reports' ? <Reports route={route} runs={data.runs} /> :
-            <Runs route={route} runs={data.runs} />}
+            <Runs route={route} runs={data.runs} directory={data.directory} />}
         </>}
     </main>
   </>

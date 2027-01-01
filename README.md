@@ -29,12 +29,13 @@ The concurrency limit applies to scans started by the queue. Scans started elsew
 
 ## Browsing results
 
-- **Scan runs** shows status, duration, scan mode, and severity counts.
-- **Logs** opens first for a running scan. It follows `strix.log` with search, wrapping, pause, and jump to latest. The full log remains available in Files.
-- **Findings** searches by target, title, ID, or endpoint and sorts by severity, CVSS, or date.
+- **Scan runs** shows status, duration, scan mode, and severity counts. Filter by date or star a run; filters and page position survive a trip into its details.
+- **Logs** opens first for a running scan. It follows `strix.log` with wrapping, pause, and jump to latest, and searches the full historical log with level and time filters.
+- **Findings** searches by target, title, ID, endpoint, or CWE; filters by severity, confidence, fix effort, and date; and shows recorded revisions.
+- **Compare** groups repeat scans with the same target set and shows newly observed, changed, and missing findings alongside coverage and cost differences. Missing findings are described as resolved only when both scans have confirmed complete coverage.
 - **Reports** displays Markdown reports and embedded results from `run.json`.
-- **Coverage** separates reviewed surfaces from gaps and filters by outcome or agent.
-- **Activity** shows usage, agents, notes, tasks, threat models, and test objects.
+- **Coverage** separates reviewed surfaces from gaps, filters by outcome or agent, and shows earlier assessments of each surface.
+- **Activity** shows usage, agents, notes, tasks, threat models, and test objects. Its agent timeline browses messages and tool events from `agents.db` by agent, event type, or text.
 - **Files** previews Markdown, CSV, JSON, SARIF, logs, and agent sessions. It also offers downloads.
 
 Run data refreshes every 15 seconds while the tab is visible. Settings can change the interval. Press `/` to focus a search box. Run status comes from Strix's files. A stale run may still say “Running” if Strix stopped before updating its metadata. New scan shows the queue process state separately.
@@ -48,6 +49,8 @@ All API requests use JSON on `127.0.0.1`. There is no authentication. Open **Loc
 | `GET /api/runs` | List run summaries, findings, and files. |
 | `GET /api/runs/{runId}/status` | Read recorded status, completion flags, and latest file update. |
 | `GET /api/runs/{runId}/log` | Read up to 64 KiB from the end of `strix.log`. |
+| `GET /api/runs/{runId}/log/search` | Search the full log with `q`, `level`, `from`, `to`, `offset`, and `limit`. |
+| `GET /api/runs/{runId}/agents` | Page through agent events with `agent`, `q`, `type`, `order`, `offset`, and `limit`. |
 | `GET /api/queue` | Read queue settings, worker state, and all jobs. |
 | `GET /api/jobs` | List all queued, active, and finished jobs. |
 | `GET /api/jobs/{jobId}` | Read a job and its associated run progress. |
@@ -70,6 +73,8 @@ curl -s -X PATCH http://127.0.0.1:4173/api/settings \
 A job's `status` reports its queue process state. Its `runId` links to the Strix result folder once identified. `GET /api/jobs/{jobId}` includes `progress` from that folder when available. In run progress, `completed` means a successful scan and `finished` also covers failures and cancellations.
 
 For incremental log reads, pass `nextOffset` back as `offset` and include `fileId`. Append returned `text` directly. Replace your buffered text when `reset` is true. The cursor survives viewer restarts. A rewrite of the same file that grows past the previous offset between reads may go undetected.
+
+The log search endpoint returns matching lines, surrounding lines, and `nextOffset` for the next page. Send its `fileId` on subsequent pages so a rotated log is detected. Agent timeline results are paged; request one event with `event=<id>&start=<character offset>` to read a long message in parts. Stars are saved in this browser per scan directory.
 
 ## Local data
 

@@ -1,6 +1,7 @@
+import { useEffect, useMemo, useState } from 'react'
 import {
-  Activity, AlertTriangle, ArrowUpRight, ChevronRight, CircleDashed, Layers, LayoutGrid,
-  List, ScanLine, ShieldAlert,
+  Activity, AlertTriangle, ArrowUpRight, CalendarDays, ChevronRight, CircleDashed, Layers, LayoutGrid,
+  List, ScanLine, ShieldAlert, Star,
 } from 'lucide-react'
 import {
   distribution, duration, elapsed, openRunHref, severities, target, titleCase,
@@ -67,7 +68,9 @@ function Mode({ run }: { run: Run }) {
   return <span className="run-mode"><Layers size={16} />{titleCase(run.mode)}</span>
 }
 
-function RunTable({ runs, route }: { runs: Run[]; route: Route }) {
+function RunTable({ runs, route, href, starred, toggleStar }: {
+  runs: Run[]; route: Route; href: (run: Run) => string; starred: Set<string>; toggleStar: (id: string) => void
+}) {
   return <div className="card table-panel">
     <table className="table data-table run-table">
       <thead><tr>
@@ -79,8 +82,12 @@ function RunTable({ runs, route }: { runs: Run[]; route: Route }) {
         <SortHead name="duration" className="duration-col" route={route}>Duration</SortHead>
         <th className="go-col" />
       </tr></thead>
-      <tbody>{runs.map(run => <tr key={run.id} onClick={() => location.hash = openRunHref(run)}>
-        <td><RunLabel run={run} href={openRunHref(run)} /></td>
+      <tbody>{runs.map(run => <tr key={run.id} onClick={() => location.hash = href(run)}>
+        <td><div className="run-target-cell"><button type="button" className="run-star" aria-pressed={starred.has(run.id)}
+          aria-label={`${starred.has(run.id) ? 'Unstar' : 'Star'} ${run.id}`}
+          onClick={event => { event.stopPropagation(); toggleStar(run.id) }}>
+          <Star size={16} fill={starred.has(run.id) ? 'currentColor' : 'none'} /></button>
+          <RunLabel run={run} href={href(run)} /></div></td>
         <td><Status value={run.status} /></td>
         <td className="mode-col"><Mode run={run} /></td>
         <td><FindingCount findings={run.findings} /></td>
@@ -92,10 +99,17 @@ function RunTable({ runs, route }: { runs: Run[]; route: Route }) {
   </div>
 }
 
-function RunCards({ runs }: { runs: Run[] }) {
+function RunCards({ runs, href, starred, toggleStar }: {
+  runs: Run[]; href: (run: Run) => string; starred: Set<string>; toggleStar: (id: string) => void
+}) {
   return <div className="run-grid">{runs.map(run =>
-    <div key={run.id} className="card run-tile" onClick={() => location.hash = openRunHref(run)}>
-      <div className="tile-heading"><RunLabel run={run} href={openRunHref(run)} /><ChevronRight size={18} /></div>
+    <div key={run.id} className="card run-tile" onClick={() => location.hash = href(run)}>
+      <div className="tile-heading"><RunLabel run={run} href={href(run)} />
+        <button type="button" className="run-star" aria-pressed={starred.has(run.id)}
+          aria-label={`${starred.has(run.id) ? 'Unstar' : 'Star'} ${run.id}`}
+          onClick={event => { event.stopPropagation(); toggleStar(run.id) }}>
+          <Star size={16} fill={starred.has(run.id) ? 'currentColor' : 'none'} /></button>
+        <ChevronRight size={18} /></div>
       <div className="tile-row"><Status value={run.status} /><Mode run={run} /></div>
       <div className="tile-row"><span>Findings</span><FindingCount findings={run.findings} /></div>
       <div className="tile-row"><Stamp time={run.startTime} /><span>{duration(run)}</span></div>
@@ -103,17 +117,51 @@ function RunCards({ runs }: { runs: Run[] }) {
   )}</div>
 }
 
-export function Runs({ runs, route }: { runs: Run[]; route: Route }) {
+function savedStars(directory: string): string[] {
+  try {
+    const values = JSON.parse(localStorage.getItem('strix.stars.' + directory) || '[]')
+    return Array.isArray(values) ? values.filter((value): value is string => typeof value === 'string') : []
+  } catch { return [] }
+}
+
+export function Runs({ runs, route, directory }: { runs: Run[]; route: Route; directory: string }) {
   const { params, update } = route
+  const [starredIds, setStarredIds] = useState(() => savedStars(directory))
+  useEffect(() => setStarredIds(savedStars(directory)), [directory])
+  const starred = useMemo(() => new Set(starredIds), [starredIds])
+  const toggleStar = (id: string) => {
+    const next = starred.has(id) ? starredIds.filter(value => value !== id) : [...starredIds, id]
+    setStarredIds(next)
+    localStorage.setItem('strix.stars.' + directory, JSON.stringify(next))
+  }
+  const href = (run: Run) => {
+    const context = new URLSearchParams({ from: 'runs', return: params.toString() })
+    return openRunHref(run) + '?' + context
+  }
   const query = params.get('q') || ''
   const status = params.get('status') || ''
   const severity = params.get('severity') || ''
   const grid = params.get('view') === 'grid'
+  const starredOnly = params.get('star') === '1'
+  const range = params.get('range') || ''
+  const after = params.get('after') || ''
+  const before = params.get('before') || ''
+  const dateField = params.get('dateField') === 'ended' ? 'ended' : 'started'
+  const days = range === 'day' ? 1 : range === 'week' ? 7 : range === 'month' ? 30 : 0
+  const dateStart = days ? Date.now() - days * 86_400_000 : after ? Date.parse(after + 'T00:00:00') : NaN
+  const dateEnd = days ? Date.now() : before ? Date.parse(before + 'T23:59:59.999') : NaN
+  const customDates = range === 'custom' || (!range && !!(after || before))
   const sort = params.get('sort')
   const dir = params.get('order') === 'asc' ? 1 : -1
   const filtered = runs.filter(run =>
     (!status || run.status === status) &&
+    (!starredOnly || starred.has(run.id)) &&
     (!severity || run.findings.some(f => f.severity === severity)) &&
+    ((!Number.isFinite(dateStart) && !Number.isFinite(dateEnd)) || (() => {
+      const value = Date.parse(dateField === 'ended' ? run.endTime || '' : run.startTime || '')
+      return Number.isFinite(value) && (!Number.isFinite(dateStart) || value >= dateStart) &&
+        (!Number.isFinite(dateEnd) || value <= dateEnd)
+    })()) &&
     [run.id, run.name, run.mode, ...run.targets].join(' ').toLowerCase().includes(query.toLowerCase().trim())
   ).sort((a, b) => {
     if (sort === 'findings') return dir * (a.findings.length - b.findings.length)
@@ -136,9 +184,25 @@ export function Runs({ runs, route }: { runs: Run[]; route: Route }) {
         <button aria-label="Grid view" title="Grid view" aria-pressed={grid} onClick={() => update({ view: 'grid' })}><LayoutGrid size={17} /></button>
       </div>
     </div>
+    <div className="run-extra-filters">
+      <Filter label="Any date" icon={<CalendarDays size={16} />} value={range || (customDates ? 'custom' : '')}
+        options={[["day", "Past day"], ["week", "Past 7 days"], ["month", "Past 30 days"], ["custom", "Custom dates"]]}
+        onChange={value => update({ range: value, after: '', before: '' })} />
+      <Filter label="Started date" value={dateField === 'ended' ? 'ended' : ''}
+        options={[["ended", "Ended date"]]} onChange={value => update({ dateField: value })} />
+      {customDates && <>
+        <label>From <input type="date" aria-label="Runs from date" value={after}
+          onChange={event => update({ range: 'custom', after: event.target.value })} /></label>
+        <label>To <input type="date" aria-label="Runs to date" value={before}
+          onChange={event => update({ range: 'custom', before: event.target.value })} /></label>
+      </>}
+      <button type="button" className="action run-star-filter" aria-pressed={starredOnly}
+        onClick={() => update({ star: starredOnly ? '' : '1' })}><Star size={15} fill={starredOnly ? 'currentColor' : 'none'} />Starred</button>
+    </div>
     {visible.length === 0 ? <Empty title="No matching runs">
-      <button className="action" onClick={() => update({ q:'', status:'', severity:'' })}>Clear filters</button>
-    </Empty> : grid ? <RunCards runs={visible} /> : <RunTable runs={visible} route={route} />}
+      <button className="action" onClick={() => update({ q:'', status:'', severity:'', range:'', after:'', before:'', star:'' })}>Clear filters</button>
+    </Empty> : grid ? <RunCards runs={visible} href={href} starred={starred} toggleStar={toggleStar} /> :
+      <RunTable runs={visible} route={route} href={href} starred={starred} toggleStar={toggleStar} />}
     <div className="runs-footer">{footer}
       <span><Activity size={14} />{runs.filter(r => r.status === 'running').length} running</span>
     </div>

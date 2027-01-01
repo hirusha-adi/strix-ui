@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import {
-  ArrowDown, ArrowUp, ArrowUpToLine, Check, ChevronRight, FileUp,
+  ArrowDown, ArrowUp, ArrowUpToLine, Check, ChevronLeft, ChevronRight, FileUp,
   LoaderCircle, Play, RefreshCw, Trash2, X,
 } from 'lucide-react'
 import Papa from 'papaparse'
@@ -30,7 +30,35 @@ const active = new Set(['starting', 'running'])
 const done = new Set(['completed', 'failed', 'cancelled'])
 const defaultBaseCommand = 'strix -n'
 const baseCommandStorageKey = 'strix.baseCommand'
-const queuePageSize = 100
+const queuePageSize = 15
+
+function pageFor(page: number, total: number) {
+  return Math.min(page, Math.max(1, Math.ceil(total / queuePageSize)))
+}
+
+function QueuePager({ name, total, page, change }: {
+  name: string; total: number; page: number; change: (page: number) => void
+}) {
+  const pages = Math.ceil(total / queuePageSize)
+  if (pages <= 1) return null
+  const first = (page - 1) * queuePageSize + 1
+  return <div className="launch-more launch-pager">
+    <span>{first}–{Math.min(page * queuePageSize, total)} of {total} {name}</span>
+    <div className="inline">
+      <button type="button" className="action square" aria-label={`Previous ${name} page`}
+        disabled={page === 1} onClick={() => change(page - 1)}><ChevronLeft size={16} /></button>
+      <label>Page <input type="number" key={page} aria-label={`${name} page number`} min={1} max={pages}
+        defaultValue={page} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}
+        onBlur={event => {
+          const field = event.currentTarget
+          if (field.value && field.validity.valid) change(field.valueAsNumber)
+          else field.value = String(page)
+        }} /> / {pages}</label>
+      <button type="button" className="action square" aria-label={`Next ${name} page`}
+        disabled={page === pages} onClick={() => change(page + 1)}><ChevronRight size={16} /></button>
+    </div>
+  </div>
+}
 
 function sameQueue(a: QueueState | null, b: QueueState) {
   if (!a || a.maxConcurrent !== b.maxConcurrent ||
@@ -177,7 +205,9 @@ export function Launch({ directory, onChange }: { directory: string, onChange: (
   const [submitting, setSubmitting] = useState(false)
   const [busy, setBusy] = useState('')
   const [dragging, setDragging] = useState(false)
-  const [queuedLimit, setQueuedLimit] = useState(queuePageSize)
+  const [queuedPage, setQueuedPage] = useState(1)
+  const [activePage, setActivePage] = useState(1)
+  const [recentPage, setRecentPage] = useState(1)
   const file = useRef<HTMLInputElement>(null)
   const targets = useMemo(() => targetsFromText(input), [input])
   const { queued, inProgress, recent } = useMemo(() => {
@@ -187,9 +217,17 @@ export function Launch({ directory, onChange }: { directory: string, onChange: (
         (a.position ?? 0) - (b.position ?? 0)),
       inProgress: jobs.filter(job => active.has(job.status)),
       recent: jobs.filter(job => done.has(job.status)).sort((a, b) =>
-        (b.endedAt || b.createdAt).localeCompare(a.endedAt || a.createdAt)).slice(0, 20),
+        (b.endedAt || b.createdAt).localeCompare(a.endedAt || a.createdAt)),
     }
   }, [queue])
+  const waitingPage = pageFor(queuedPage, queued.length)
+  const runningPage = pageFor(activePage, inProgress.length)
+  const historyPage = pageFor(recentPage, recent.length)
+  useEffect(() => {
+    setQueuedPage(page => pageFor(page, queued.length))
+    setActivePage(page => pageFor(page, inProgress.length))
+    setRecentPage(page => pageFor(page, recent.length))
+  }, [queued.length, inProgress.length, recent.length])
 
   async function importFile(selected?: File) {
     if (!selected) return
@@ -310,27 +348,30 @@ export function Launch({ directory, onChange }: { directory: string, onChange: (
       {!queue ? <div className="card launch-placeholder">Loading queue…</div> : <>
         {inProgress.length > 0 && <div className="launch-group">
           <h3>In progress <span>{inProgress.length}</span></h3>
-          <div className="card launch-list">{inProgress.map(job => <Job key={job.id} job={job}
-            queuedIndex={-1} totalQueued={queued.length} onAction={jobAction} busy={busy} />)}</div>
+          <div className="card launch-list">{inProgress.slice((runningPage - 1) * queuePageSize, runningPage * queuePageSize)
+            .map(job => <Job key={job.id} job={job} queuedIndex={-1} totalQueued={queued.length}
+              onAction={jobAction} busy={busy} />)}
+            <QueuePager name="active scans" total={inProgress.length} page={runningPage} change={setActivePage} />
+          </div>
         </div>}
         <div className="launch-group">
           <h3>Waiting <span>{queued.length}</span></h3>
           {queued.length ? <div className="card launch-list">
-            {queued.slice(0, queuedLimit).map((job, index) => <Job key={job.id} job={job}
-              queuedIndex={index} totalQueued={queued.length} onAction={jobAction} busy={busy} />)}
-            {queued.length > queuedLimit && <div className="launch-more">
-              <span>Showing {queuedLimit} of {queued.length} waiting targets</span>
-              <button type="button" className="action" onClick={() => setQueuedLimit(current => current + queuePageSize)}>
-                Show {Math.min(queuePageSize, queued.length - queuedLimit)} more
-              </button>
-            </div>}
+            {queued.slice((waitingPage - 1) * queuePageSize, waitingPage * queuePageSize)
+              .map((job, index) => <Job key={job.id} job={job}
+                queuedIndex={(waitingPage - 1) * queuePageSize + index} totalQueued={queued.length}
+                onAction={jobAction} busy={busy} />)}
+            <QueuePager name="waiting targets" total={queued.length} page={waitingPage} change={setQueuedPage} />
           </div> :
             <div className="card launch-placeholder">No targets waiting. Add one above to start a run.</div>}
         </div>
         {recent.length > 0 && <div className="launch-group">
           <h3>Recent <span>{recent.length}</span></h3>
-          <div className="card launch-list">{recent.map(job => <Job key={job.id} job={job}
-            queuedIndex={-1} totalQueued={queued.length} onAction={jobAction} busy={busy} />)}</div>
+          <div className="card launch-list">{recent.slice((historyPage - 1) * queuePageSize, historyPage * queuePageSize)
+            .map(job => <Job key={job.id} job={job} queuedIndex={-1} totalQueued={queued.length}
+              onAction={jobAction} busy={busy} />)}
+            <QueuePager name="recent scans" total={recent.length} page={historyPage} change={setRecentPage} />
+          </div>
         </div>}
       </>}
     </section>

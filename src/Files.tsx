@@ -141,7 +141,7 @@ function DataView({ text, table, json }: { text: string, table: boolean, json: b
   }, [text, table])
   const matches = useMemo(() => rows.map((_, i) => i).filter(i =>
     !query || rows[i].some(value => value.toLowerCase().includes(query))), [rows, query])
-  const limit = table ? 100 : 300
+  const limit = table ? 15 : 300
   const current = Math.min(page, Math.ceil(matches.length / limit) || 1)
   const indices = matches.slice((current - 1) * limit, current * limit)
   return <>
@@ -218,7 +218,7 @@ function DatabaseView({ run, file }: { run: Run, file: RunFile }) {
   const [page, setPage] = useState(1)
   const [result, setResult] = useState<{url: string, data?: TableData, error?: string}>()
   const messages = view === 'Messages'
-  const limit = 50
+  const limit = 15
   const params = new URLSearchParams({
     run: run.id, path: file.path, table: messages ? 'agent_messages' : 'agent_sessions',
     offset: String((page - 1) * limit), limit: String(limit),

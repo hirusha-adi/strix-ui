@@ -31,6 +31,11 @@
 .launch-more { display: flex; justify-content: space-between; align-items: center; gap: 12px;
   padding: 14px 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 .launch-more .action { flex: none; }
+.launch-pager .inline { flex-wrap: nowrap; }
+.launch-pager label { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.launch-pager input { width: 50px; height: 36px; padding: 2px 4px; text-align: center;
+  color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
+@media (max-width: 1060px) and (pointer: coarse) { .launch-pager input { height: 44px; } }
 .launch-job { padding: 15px 18px; min-height: 70px; }
 .launch-job + .launch-job { border-top: 1px solid var(--border); }
 .launch-job-icon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; background: #1b1b1b; color: #aaa;

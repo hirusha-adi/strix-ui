@@ -19,12 +19,23 @@ const database = '.state/agents.db'
 
 interface Entry {
   id: string
+  sortTime: number | null
   parentId?: string
   title: string
   label: string
   subtitle: string
   body: string
   details: RecordData
+}
+
+function recordedTime(value: RecordData): number | null {
+  for (const key of ['updated_at', 'completed_at', 'written_at', 'recorded_at', 'created_at', 'timestamp']) {
+    const time = value[key]
+    if (typeof time !== 'string') continue
+    const parsed = Date.parse(time)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return null
 }
 
 function toEntries(data: RecordData, type: string): Entry[] {
@@ -38,7 +49,8 @@ function toEntries(data: RecordData, type: string): Entry[] {
       const { task, ...details } = record(meta[id])
       const parent = names[String(parents[id])]
       return {
-        id, title: String(names[id] || id), label: titleCase(String(state[id] || 'unknown')),
+        id, sortTime: recordedTime(record(meta[id])),
+        title: String(names[id] || id), label: titleCase(String(state[id] || 'unknown')),
         parentId: typeof parents[id] === 'string' ? parents[id] : undefined,
         subtitle: parent ? 'Parent · ' + parent : id, body: String(task || ''),
         details: { ...details, errors: record(data.errors)[id] },
@@ -52,7 +64,8 @@ function toEntries(data: RecordData, type: string): Entry[] {
   return records.map(([id, value]) => {
     const { title, target, content, description, status, category, kind, agent_name, ...details } = record(value)
     return {
-      id, title: String(title || target || id), label: titleCase(String(status || category || kind || type)),
+      id, sortTime: recordedTime(record(value)),
+      title: String(title || target || id), label: titleCase(String(status || category || kind || type)),
       subtitle: String(agent_name || details.agent_id || details.written_by || ''),
       body: String(content || description || ''), details,
     }
@@ -96,7 +109,7 @@ const eventTypes: [string, string][] = [
   ['message', 'Messages'], ['function_call', 'Tool calls'],
   ['function_call_output', 'Tool results'], ['reasoning', 'Reasoning'],
 ]
-const pageSize = 20
+const pageSize = 15
 
 function useEvents(run: Run, params: URLSearchParams | null): { data?: Timeline; error?: string } {
   const url = params ? '/api/runs/' + encodeURIComponent(run.id) + '/agents?' + params : ''
@@ -320,11 +333,12 @@ export function Activity({ run, route }: { run: Run; route: Route }) {
   const agent = timeline ? '' : params.get('agent') || ''
   const path = timeline && !hasFile(run, sourcePath(type)) ? database : type && sourcePath(type)
   const { text, error } = useText(run, path === database ? undefined : path)
-  const entries = useMemo(() => toEntries(record(parseJSON(text)), type), [text, type])
+  const entries = useMemo(() => toEntries(record(parseJSON(text)), type)
+    .sort((a, b) => (b.sortTime ?? -Infinity) - (a.sortTime ?? -Infinity)), [text, type])
   const needle = query.trim().toLowerCase()
   const matching = timeline ? [] : entries.filter(e => (!agent || e.details.agent_id === agent) &&
     (!needle || JSON.stringify(e).toLowerCase().includes(needle)))
-  const { visible, footer } = usePage(route, matching, 'record')
+  const { visible, footer } = usePage(route, matching, 'record', pageSize)
   return <>
     <div className="card activity-overview">
       <div><small>Targets</small><b>{run.targets.join(', ') || run.name}</b></div>

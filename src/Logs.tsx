@@ -124,7 +124,7 @@ function Highlight({ text, query }: { text: string; query: string }) {
 }
 
 function HistorySearch({ run }: { run: Run }) {
-  const [pageSize] = useState(() => window.matchMedia('(max-width: 760px)').matches ? 20 : 50)
+  const pageSize = 15
   const [query, setQuery] = useState('')
   const [level, setLevel] = useState('')
   const [from, setFrom] = useState('')

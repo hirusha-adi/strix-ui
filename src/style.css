@@ -129,7 +129,7 @@ time span { color: var(--muted); margin-left: 9px; }
 .run-label strong { font-weight: 580; font-size: 14.5px; }
 .run-label small { color: var(--muted); margin-top: 3px; font-size: 12px; font-family: var(--mono); }
 .globe { background: #171717; border: 1px solid #292929; color: #aaa; border-radius: 9px; width: 36px; height: 36px; justify-content: center; flex: none; }
-[data-status=completed] { --tone: #bcbcbc; }
+[data-status=completed] { --tone: #91caa7; }
 [data-status=running] { --tone: #72a9ff; }
 [data-status=failed], [data-status=error] { --tone: var(--critical); }
 [data-severity=critical] { --tone: var(--critical); }

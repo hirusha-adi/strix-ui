@@ -36,6 +36,7 @@
 .launch-job-icon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; background: #1b1b1b; color: #aaa;
   border: 1px solid var(--border); border-radius: 7px; font: 12px var(--mono); }
 .launch-job[data-status=running] .launch-job-icon, .launch-job[data-status=starting] .launch-job-icon { color: var(--low); }
+.launch-job[data-status=completed] .launch-job-icon { color: #91caa7; }
 .launch-job[data-status=failed] .launch-job-icon, .launch-job[data-status=cancelled] .launch-job-icon { color: var(--critical); }
 .launch-job-main { min-width: 0; flex: 1; }
 .launch-job-main strong { display: block; font-size: 13.5px; font-weight: 560; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -45,6 +46,7 @@
   display: flex; align-items: center; gap: 6px; }
 .launch-job-status .dot { width: 6px; height: 6px; }
 .launch-job-status[data-status=running], .launch-job-status[data-status=starting] { color: var(--low); background: #152033; }
+.launch-job-status[data-status=completed] { color: #91caa7; background: #17251c; }
 .launch-job-status[data-status=failed] { color: var(--critical); background: #261414; }
 .launch-actions { gap: 4px; flex: none; }
 .launch-actions .action { min-width: 30px; min-height: 30px; width: 30px; height: 30px; }

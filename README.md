@@ -29,7 +29,7 @@ Before opening a Kitty window, the queue checks all runs in the selected `strix_
 
 ## Browsing results
 
-- **Scan runs** shows status, duration, scan mode, and severity counts, plus a severity-stacked timeline of recorded vulnerability detection times across all scans. The graph adapts its time buckets to the date range and identifies findings with no recorded time. Filter by date or star a run; filters and page position survive a trip into its details.
+- **Scan runs** shows status, duration, scan mode, and severity counts, plus a cumulative line chart of recorded vulnerability detections across all scans. The graph adapts its time buckets to the date range and identifies findings with no recorded time. Select a point for that interval's severity breakdown. Filter by date or star a run; filters and page position survive a trip into its details.
 - **Logs** opens first for a running scan. It follows `strix.log` with wrapping, pause, and jump to latest, and searches the full historical log with level and time filters.
 - **Findings** searches by target, title, ID, endpoint, or CWE; filters by severity, confidence, fix effort, and date; and shows recorded revisions.
 - **Compare** groups repeat scans with the same target set and shows newly observed, changed, and missing findings alongside coverage and cost differences. Missing findings are described as resolved only when both scans have confirmed complete coverage.

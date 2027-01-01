@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createApp } from '../server/index.mjs'
 
-test('plots every dated finding and pages newest runs in both layouts', async t => {
+test('draws a finding line timeline and pages newest runs in both layouts', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'strix-trend-'))
   for (let number = 1; number <= 18; number++) {
     const id = `scan-${String(number).padStart(2, '0')}`
@@ -42,7 +42,15 @@ test('plots every dated finding and pages newest runs in both layouts', async t 
   assert.match(await page.locator('.trend-heading').innerText(), /18\s+dated findings/)
   assert.match(await page.locator('.trend-heading').innerText(), /all 18 scans/)
   assert.match(await page.locator('.trend-undated').innerText(), /1 finding has no recorded detection time/)
+  const line = page.locator('.trend-line-path')
+  await line.waitFor()
+  const path = await line.getAttribute('d')
+  assert.match(path, /^M/)
+  assert.ok((path.match(/[Ll]/g) || []).length >= 2)
+  assert.equal(await page.locator('.trend-area-path').count(), 1)
+  assert.equal(await page.locator('.trend-stack').count(), 0)
   assert.equal(await page.locator('.trend-slot').count(), 18)
+  assert.match(await page.locator('.trend-slot').last().getAttribute('aria-label'), /18 total so far/)
   assert.equal(await page.locator('.run-table tbody tr').count(), 15)
   assert.equal(await page.locator('.run-table tbody tr').first().locator('.run-label small').innerText(), 'scan-18')
   assert.match(await page.locator('.runs-footer').innerText(), /1–15 of 18 runs/)
@@ -55,7 +63,7 @@ test('plots every dated finding and pages newest runs in both layouts', async t 
   assert.match(await page.locator('.trend-heading').innerText(), /18\s+dated findings/)
   await page.locator('.trend-slot').last().click()
   assert.equal(await page.locator('.trend-slot').last().getAttribute('aria-pressed'), 'true')
-  assert.match(await page.locator('.trend-selection').innerText(), /1 finding/)
+  assert.match(await page.locator('.trend-selection').innerText(), /1 finding · 18 total so far/)
 
   const touch = await browser.newContext({ viewport: { width: 320, height: 740 }, isMobile: true, hasTouch: true })
   t.after(() => touch.close())
@@ -63,6 +71,7 @@ test('plots every dated finding and pages newest runs in both layouts', async t 
   await mobile.goto(url)
   await mobile.getByText('Vulnerabilities over time').waitFor()
   await mobile.getByText('Swipe or scroll to browse the full timeline').waitFor()
+  assert.equal(await mobile.locator('.trend-line-path').count(), 1)
   assert.equal(await mobile.locator('.trend-slot').first().getAttribute('aria-pressed'), 'true')
   assert.ok(await mobile.locator('.trend-scroll').evaluate(element => element.scrollWidth > element.clientWidth))
   await mobile.locator('.trend-scroll').evaluate(element => { element.scrollLeft = element.scrollWidth })

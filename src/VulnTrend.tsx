@@ -109,38 +109,51 @@ export function VulnTrend({ runs }: { runs: Run[] }) {
     return () => window.removeEventListener('resize', update)
   }, [data.buckets.length])
   const selected = data.buckets.find(item => item.start === selectedStart) ?? data.buckets[0]
-  const peak = Math.max(1, ...data.buckets.map(item => item.total))
+  let cumulative = 0
+  const points = data.buckets.map((bucket, index) => {
+    cumulative += bucket.total
+    return {
+      x: (index + .5) * 1000 / data.buckets.length,
+      y: 90 - cumulative / data.dated * 80,
+      cumulative,
+    }
+  })
+  const linePath = points.length ? `M 0 90 ${points.map(point => `L ${point.x} ${point.y}`).join(' ')} L 1000 ${points.at(-1)!.y}` : ''
+  const areaPath = linePath ? `${linePath} L 1000 100 L 0 100 Z` : ''
+  const selectedTotal = points[data.buckets.findIndex(item => item.start === selected?.start)]?.cumulative ?? 0
+  const chartWidth = Math.max(260, data.buckets.length * 44)
   return <section className="card vuln-trend" aria-labelledby="vuln-trend-title">
     <div className="trend-heading">
       <div><h2 id="vuln-trend-title"><ChartNoAxesCombined size={18} />Vulnerabilities over time</h2>
-        <p>Recorded detection times across all {runs.length} scans · UTC
+        <p>Cumulative detections across all {runs.length} scans · UTC
           {data.buckets.length > 0 && ` · grouped by ${data.unit}`}</p></div>
       <strong>{data.dated.toLocaleString()} <span>dated findings</span></strong>
     </div>
     {data.buckets.length ? <>
       <div className="trend-scroll" ref={scrollRef} role="region" tabIndex={0} aria-label="Detection timeline; scroll horizontally to browse dates">
-        <div className="trend-chart" style={{ minWidth: `${Math.max(260, data.buckets.length * 34)}px`,
+        <div className="trend-chart" style={{ minWidth: `${chartWidth}px`,
           gridTemplateColumns: `repeat(${data.buckets.length}, minmax(0, 1fr))` }}>
-          {data.buckets.map(bucket => <button type="button" className="trend-slot" key={bucket.start}
-            aria-label={`${rangeLabel(bucket)}: ${bucket.total} ${bucket.total === 1 ? 'finding' : 'findings'}`}
+          <svg className="trend-line" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+            <path className="trend-area-path" d={areaPath} />
+            <path className="trend-line-path" d={linePath} />
+          </svg>
+          <span className="trend-y-label trend-y-max" aria-hidden="true">{data.dated}</span>
+          <span className="trend-y-label trend-y-zero" aria-hidden="true">0</span>
+          {data.buckets.map((bucket, index) => <button type="button" className="trend-slot" key={bucket.start}
+            aria-label={`${rangeLabel(bucket)}: ${bucket.total} ${bucket.total === 1 ? 'finding' : 'findings'}, ${points[index].cumulative} total so far`}
             aria-pressed={selected?.start === bucket.start} title={`${rangeLabel(bucket)} · ${bucket.total} findings`}
             onClick={() => setSelectedStart(bucket.start)}>
-            <span className="trend-stack" style={{ height: `${bucket.total / peak * 100}%` }}>
-              {data.severities.map(name => {
-                const count = bucket.counts.get(name) || 0
-                return count ? <i key={name} data-severity={name} style={{ height: `${count / bucket.total * 100}%` }} /> : null
-              })}
-            </span>
+            <span className="trend-point" style={{ top: `${points[index].y}%` }} />
           </button>)}
         </div>
-        <div className="trend-axis" style={{ minWidth: `${Math.max(260, data.buckets.length * 34)}px` }}>
+        <div className="trend-axis" style={{ minWidth: `${chartWidth}px` }}>
           <span>{axisFormat.format(data.buckets[0].start)}</span>
           <span>{axisFormat.format(data.buckets.at(-1)!.start)}</span>
         </div>
       </div>
       {scrollable && <p className="trend-swipe">Swipe or scroll to browse the full timeline →</p>}
       {selected && <div className="trend-selection">
-        <div><strong>{rangeLabel(selected)}</strong><span>{selected.total} {selected.total === 1 ? 'finding' : 'findings'}</span></div>
+        <div><strong>{rangeLabel(selected)}</strong><span>{selected.total} {selected.total === 1 ? 'finding' : 'findings'} · {selectedTotal} total so far</span></div>
         <div className="trend-breakdown">
           {data.severities.map(name => {
             const count = selected.counts.get(name) || 0

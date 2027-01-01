@@ -16,15 +16,6 @@ const payload = (route, value, status = 200) => route.fulfill({
 test('queues targets, reorders them, opens a run, and saves concurrency on desktop and mobile', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'strix-launch-browser-'))
   const run = join(directory, 'synthetic-run')
-  await mkdir(run)
-  await writeFile(join(run, 'run.json'), JSON.stringify({
-    run_name: 'synthetic-run',
-    status: 'running',
-    start_time: '2027-01-01T00:00:00Z',
-    targets_info: [{ original: 'example.org' }],
-    scan_mode: 'deep',
-  }))
-  await writeFile(join(run, 'strix.log'), '2027-01-01 00:00:01.000 INFO    Synthetic scan started\n')
   const server = createApp(directory)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -114,6 +105,15 @@ test('queues targets, reorders them, opens a run, and saves concurrency on deskt
     assert.deepEqual(queue.jobs.map(job => job.target), ['./another-project', 'example.org', 'https://app.example.org'])
     await noOverflow()
 
+    await mkdir(run)
+    await writeFile(join(run, 'run.json'), JSON.stringify({
+      run_name: 'synthetic-run',
+      status: 'running',
+      start_time: '2027-01-01T00:00:00Z',
+      targets_info: [{ original: 'example.org' }],
+      scan_mode: 'deep',
+    }))
+    await writeFile(join(run, 'strix.log'), '2027-01-01 00:00:01.000 INFO    Synthetic scan started\n')
     queue.jobs[0].status = 'running'
     queue.jobs[0].runId = 'synthetic-run'
     queue.jobs[0].startedAt = '2027-01-01T00:00:00Z'

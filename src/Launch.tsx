@@ -10,6 +10,7 @@ import './launch.css'
 export interface QueueJob {
   id: string
   target: string
+  baseCommand?: string
   status: 'queued' | 'starting' | 'running' | 'completed' | 'failed' | 'cancelled' | string
   createdAt: string
   startedAt: string | null
@@ -27,6 +28,21 @@ export interface QueueState {
 
 const active = new Set(['starting', 'running'])
 const done = new Set(['completed', 'failed', 'cancelled'])
+const defaultBaseCommand = 'strix -n'
+const baseCommandStorageKey = 'strix.baseCommand'
+
+function previewTarget(target: string) {
+  return /^[\w./:@%+\-=]+$/.test(target) ? target : `'${target.replaceAll("'", "'\\''")}'`
+}
+
+function previewCommand(baseCommand: string, target: string) {
+  const value = previewTarget(target)
+  if (baseCommand.includes('{target}')) return baseCommand.replaceAll('{target}', value)
+  const command = baseCommand.trimEnd()
+  if (/(?:^|\s)(?:--target|-t)$/.test(command)) return command + ' ' + value
+  if (command.endsWith('--target=')) return command + value
+  return command + ' --target ' + value
+}
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -108,6 +124,7 @@ function Job({ job, queuedIndex, totalQueued, onAction, busy }: {
       <strong title={job.target}>{job.target}</strong>
       <span>{queued ? 'Waiting in queue' : (job.startedAt ? `Started ${time(job.startedAt)}` : `Added ${time(job.createdAt)}`)}
         {job.endedAt && ` · Ended ${time(job.endedAt)}`}</span>
+      {job.baseCommand && <code className="launch-job-command" title={job.baseCommand}>{job.baseCommand}</code>}
       {job.error && <span className="launch-job-error" role="alert">{job.error}</span>}
     </div>
     <span className="launch-job-status" data-status={job.status}><i className="dot" />{label(job.status)}</span>
@@ -129,6 +146,7 @@ function Job({ job, queuedIndex, totalQueued, onAction, busy }: {
 export function Launch({ directory, onChange }: { directory: string, onChange: () => void }) {
   const { queue, setQueue, error, refresh, refreshing } = useQueue()
   const [input, setInput] = useState('')
+  const [baseCommand, setBaseCommand] = useState(() => localStorage.getItem(baseCommandStorageKey) ?? defaultBaseCommand)
   const [importError, setImportError] = useState('')
   const [actionError, setActionError] = useState('')
   const [notice, setNotice] = useState('')
@@ -169,13 +187,13 @@ export function Launch({ directory, onChange }: { directory: string, onChange: (
   }
 
   async function submit() {
-    if (!targets.length || submitting) return
+    if (!targets.length || !baseCommand.trim() || submitting) return
     setSubmitting(true)
     setActionError('')
     setNotice('')
     try {
       const response = await api<QueueState>('/api/jobs', {
-        method: 'POST', body: JSON.stringify({ targets }),
+        method: 'POST', body: JSON.stringify({ targets, baseCommand: baseCommand.trim() }),
       })
       const count = targets.length
       setQueue(response)
@@ -226,9 +244,22 @@ export function Launch({ directory, onChange }: { directory: string, onChange: (
           <button type="button" className="action" onClick={() => file.current?.click()}><FileUp size={15} />Import list</button>
         </div>
       </div>
+      <div className="launch-command">
+        <label htmlFor="launch-base-command">Base command</label>
+        <input id="launch-base-command" type="text" className="form-control" spellCheck={false}
+          value={baseCommand} onChange={event => {
+            setBaseCommand(event.target.value)
+            localStorage.setItem(baseCommandStorageKey, event.target.value)
+          }} />
+        <p>Use a Strix command that writes results into the selected <code>strix_runs</code> folder. Put <code>{'{target}'}</code> where the target belongs. A command ending in <code>--target</code> receives the target there; otherwise <code>--target</code> is appended.</p>
+        {!!baseCommand.trim() && !!targets.length && <div className="launch-command-preview">
+          <span>Preview for the first target</span>
+          <code>{previewCommand(baseCommand.trim(), targets[0])}</code>
+        </div>}
+      </div>
       <div className="launch-compose-bottom">
         <span>Runs use the parent of <code>{directory.split(/[\\/]/).pop() || 'strix_runs'}</code> as their working directory.</span>
-        <button type="button" className="action launch-primary" disabled={!targets.length || submitting} onClick={submit}>
+        <button type="button" className="action launch-primary" disabled={!targets.length || !baseCommand.trim() || submitting} onClick={submit}>
           {submitting ? <LoaderCircle size={16} className="spin" /> : <Play size={16} />}
           {submitting ? 'Adding…' : `Queue ${targets.length || ''} ${targets.length === 1 ? 'scan' : 'scans'}`.replace('  ', ' ')}
         </button>

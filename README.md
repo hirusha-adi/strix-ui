@@ -19,9 +19,9 @@ For a command available from any directory, run `npm link` in this checkout afte
 
 ## Launching scans
 
-Open **New scan**, enter one domain, URL, repository, or local path per line, then choose **Queue scans**. You can also import a text or CSV file. The first waiting target starts when a slot is available. Use a waiting job's arrow button to move it to the top. Settings controls how many managed scans run at once, from 1 through 16.
+Open **New scan**, enter one domain, URL, repository, or local path per line, then choose **Queue scans**. You can also import a text or CSV file. Edit **Base command** to set the Strix executable and options for that batch; the field remembers your choice in this browser. The default is `strix -n`. Put `{target}` in the command where each target belongs. A command ending in `--target` or `-t` receives the target there; otherwise `--target <target>` is appended. Commands are parsed into arguments and launched directly, without a shell. The first waiting target starts when a slot is available. Use a waiting job's arrow button to move it to the top. Settings controls how many managed scans run at once, from 1 through 16.
 
-Each target runs as a separate `strix -n --target <target>` command in its own Kitty window. The command runs from the **directory above the selected `strix_runs` folder**, so results go into that folder. Launching requires the selected folder to be named `strix_runs`. Relative local paths resolve from the same parent directory. Headless mode lets queued scans finish without waiting for interactive input. Kitty retains the window after the command exits.
+By default, each target runs as a separate `strix -n --target <target>` command in its own Kitty window. The command runs from the **directory above the selected `strix_runs` folder**, so results go into that folder. Launching requires the selected folder to be named `strix_runs`. Relative local paths resolve from the same parent directory. The default headless mode lets queued scans finish without waiting for interactive input. Kitty retains the window after the command exits.
 
 The queue manager runs as a detached process. Closing the web server or browser does not stop running scans or queued work. Restart the viewer with the same `strix_runs` directory to see the latest state. Queue data lives in that folder's hidden `.strix-ui` directory. You can remove only jobs that have not started.
 
@@ -51,7 +51,7 @@ All API requests use JSON on `127.0.0.1`. There is no authentication. Open **Loc
 | `GET /api/queue` | Read queue settings, worker state, and all jobs. |
 | `GET /api/jobs` | List all queued, active, and finished jobs. |
 | `GET /api/jobs/{jobId}` | Read a job and its associated run progress. |
-| `POST /api/jobs` | Queue one `target` or an array of `targets`. |
+| `POST /api/jobs` | Queue one `target` or an array of `targets`, with optional `baseCommand`. |
 | `PATCH /api/jobs/{jobId}` | Move a waiting job with `toIndex`, where 0 is the top. |
 | `DELETE /api/jobs/{jobId}` | Remove a waiting job. |
 | `GET /api/settings` | Read concurrency and worker status. |
@@ -61,7 +61,7 @@ All API requests use JSON on `127.0.0.1`. There is no authentication. Open **Loc
 curl -s http://127.0.0.1:4173/api/queue
 curl -s -X POST http://127.0.0.1:4173/api/jobs \
   -H 'Content-Type: application/json' \
-  -d '{"targets":["example.com","./app"]}'
+  -d '{"targets":["example.com","./app"],"baseCommand":"strix -n --scan-mode quick"}'
 curl -s -X PATCH http://127.0.0.1:4173/api/settings \
   -H 'Content-Type: application/json' \
   -d '{"maxConcurrent":2}'

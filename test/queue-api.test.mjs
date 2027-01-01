@@ -45,7 +45,7 @@ test('HTTP launch API keeps draining the queue after the server closes', async t
     "const run=path.join(root,id)",
     'fs.mkdirSync(run)',
     'const start_time=new Date().toISOString()',
-    "const record=status=>({status,start_time,targets_info:[{original:target}],cwd:process.cwd()})",
+    "const record=status=>({status,start_time,targets_info:[{original:target}],cwd:process.cwd(),args:process.argv.slice(2)})",
     "fs.writeFileSync(path.join(run,'run.json'),JSON.stringify(record('running')))",
     "fs.writeFileSync(path.join(run,'strix.log'),'Started '+target+'\\n')",
     "setTimeout(()=>{fs.writeFileSync(path.join(run,'run.json'),JSON.stringify(record('completed')));fs.appendFileSync(path.join(run,'strix.log'),'Done\\n');process.exit(2)},900)",
@@ -92,9 +92,15 @@ test('HTTP launch API keeps draining the queue after the server closes', async t
   }
   assert.equal((await api('/api/settings')).body.maxConcurrent, 1)
   assert.equal((await api('/api/settings', 'PATCH', { maxConcurrent: 0 })).status, 400)
-  const added = await api('/api/jobs', 'POST', { targets: ['first.test', 'second.test'] })
+  assert.equal((await api('/api/jobs', 'POST', {
+    target: 'invalid.test', baseCommand: 'strix -n; other-command',
+  })).status, 400)
+  assert.equal((await api('/api/queue')).body.jobs.length, 0)
+  const baseCommand = 'strix -n --scan-mode quick --target={target}'
+  const added = await api('/api/jobs', 'POST', { targets: ['first.test', 'second.test'], baseCommand })
   assert.equal(added.status, 201)
   assert.equal(added.body.jobs.length, 2)
+  assert.ok(added.body.jobs.every(job => job.baseCommand === baseCommand))
   assert.equal((await api('/api/jobs')).body.jobs.length, 2)
   const running = await until(() => api('/api/queue').then(response => response.body),
     queue => queue.jobs[0].status === 'running' && queue.jobs[1].status === 'queued')
@@ -107,6 +113,11 @@ test('HTTP launch API keeps draining the queue after the server closes', async t
     queue.jobs.every(job => job.status === 'completed'))
   assert.ok(finished.jobs.every(job => job.runId && job.exitCode === 2))
   assert.ok(finished.jobs[0].endedAt <= finished.jobs[1].startedAt)
+  for (const job of finished.jobs) {
+    const record = JSON.parse(await readFile(join(directory, job.runId, 'run.json'), 'utf8'))
+    assert.deepEqual(record.args, ['-n', '--scan-mode', 'quick', '--target=' + job.target])
+    assert.equal(record.cwd, parent)
+  }
   const launches = (await readFile(join(parent, 'kitty-args.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
   assert.equal(launches.length, 2)
   for (const args of launches) {

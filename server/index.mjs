@@ -119,7 +119,7 @@ export function createApp(directory, assets = dist) {
       if (pathname === '/api/jobs' && req.method === 'POST') {
         const body = await readBody(req)
         const targets = body.targets ?? (typeof body.target === 'string' ? [body.target] : undefined)
-        return json(res, await sendCommand(directory, { type: 'enqueue', targets }), 201)
+        return json(res, await sendCommand(directory, { type: 'enqueue', targets, baseCommand: body.baseCommand }), 201)
       }
       const jobRoute = pathname.match(/^\/api\/jobs\/([^/]+)$/)
       if (jobRoute) {

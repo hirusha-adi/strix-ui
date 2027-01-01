@@ -77,3 +77,17 @@
   .launch-job-main { min-width: calc(100% - 45px); }
   .launch-actions { width: 100%; justify-content: flex-end; }
 }
+.launch-command { display: grid; gap: 8px; }
+.launch-command label { font-size: 13px; font-weight: 560; }
+.launch-command input { width: 100%; min-width: 0; background: #080808; color: var(--text); border: 1px solid #303030;
+  border-radius: 7px; padding: 9px 12px; font: 13px/1.5 var(--mono); }
+.launch-command input:focus { outline: 2px solid #999; outline-offset: 1px; }
+.launch-command p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.launch-command p code { color: #ddd; }
+.launch-command-preview { display: grid; grid-template-columns: 165px minmax(0, 1fr); gap: 12px; align-items: start;
+  background: #111; border: 1px solid var(--border); border-radius: 6px; padding: 11px 12px; }
+.launch-command-preview span { color: var(--muted); font-size: 12px; }
+.launch-command-preview code { color: #ddd; overflow-wrap: anywhere; white-space: pre-wrap; font: 12px/1.5 var(--mono); }
+.launch-job-main .launch-job-command { display: block; margin-top: 5px; color: #aaa; font: 11.5px/1.5 var(--mono);
+  overflow-wrap: anywhere; white-space: pre-wrap; }
+@media (max-width: 600px) { .launch-command-preview { grid-template-columns: minmax(0, 1fr); gap: 4px; } }

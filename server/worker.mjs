@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { access, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const script = fileURLToPath(import.meta.url)
@@ -133,23 +133,73 @@ export async function sendCommand(directory, command) {
   }
   throw failure('Queue worker did not respond.', 503)
 }
-async function resolveBinary(name, override) {
+export function parseBaseCommand(input) {
+  if (typeof input !== 'string' || !input.trim() || input.length > 4096 || /[\x00-\x1f\x7f]/.test(input)) {
+    throw failure('Base command must be a non-empty line of at most 4096 characters.')
+  }
+  const args = []
+  let current = ''
+  let quoted = null
+  let escaped = false
+  let started = false
+  for (const char of input) {
+    if (escaped) { current += char; escaped = false; started = true; continue }
+    if (quoted === "'") {
+      if (char === "'") quoted = null
+      else current += char
+      continue
+    }
+    if (char === '\\') { escaped = true; started = true; continue }
+    if (quoted) {
+      if (char === quoted) quoted = null
+      else current += char
+      continue
+    }
+    if (char === "'" || char === '"') { quoted = char; started = true; continue }
+    if (/\s/.test(char)) {
+      if (started) { args.push(current); current = ''; started = false }
+      continue
+    }
+    if (/[;&|><\x60$]/.test(char)) throw failure('Base command cannot contain shell operators. Quote literal argument characters.')
+    current += char
+    started = true
+  }
+  if (quoted || escaped) throw failure('Base command has an unclosed quote or escape.')
+  if (started) args.push(current)
+  if (!args[0] || args[0].includes('{target}')) throw failure('Base command needs an executable before its arguments.')
+  return args
+}
+async function resolveBinary(name, override, cwd) {
   if (override) {
     await access(override, constants.X_OK).catch(() => { throw failure(name + ' executable is unavailable: ' + override, 422) })
     return override
+  }
+  if (name.includes('/')) {
+    const path = resolve(cwd, name)
+    await access(path, constants.X_OK).catch(() => { throw failure('Executable is unavailable: ' + path, 422) })
+    return path
   }
   const options = (process.env.PATH || '').split(':').filter(Boolean).map(dir => join(dir, name))
   if (name === 'strix' && process.env.HOME) options.push(join(process.env.HOME, '.strix/bin/strix'))
   for (const path of options) {
     try { await access(path, constants.X_OK); return path } catch {}
   }
-  throw failure(name + ' executable was not found. Set STRIX_UI_' + name.toUpperCase() + '_BIN.', 422)
+  throw failure(name + ' executable was not found on PATH.', 422)
 }
-async function binaries() {
-  return {
-    strix: await resolveBinary('strix', process.env.STRIX_UI_STRIX_BIN),
-    kitty: await resolveBinary('kitty', process.env.STRIX_UI_KITTY_BIN),
-  }
+async function kittyBinary(directory) {
+  return resolveBinary('kitty', process.env.STRIX_UI_KITTY_BIN, dirname(directory))
+}
+async function commandForJob(directory, job) {
+  const words = parseBaseCommand(job.baseCommand || 'strix -n')
+  const name = words.shift()
+  const executable = await resolveBinary(name, name === 'strix' ? process.env.STRIX_UI_STRIX_BIN : null, dirname(directory))
+  const hasPlaceholder = words.some(word => word.includes('{target}'))
+  let args
+  if (hasPlaceholder) args = words.map(word => word.replaceAll('{target}', job.target))
+  else if (['--target', '-t'].includes(words.at(-1))) args = [...words, job.target]
+  else if (words.at(-1) === '--target=') args = [...words.slice(0, -1), '--target=' + job.target]
+  else args = [...words, '--target', job.target]
+  return { executable, args }
 }
 function validateTarget(value) {
   if (typeof value !== 'string') throw failure('Targets must be strings.')
@@ -175,10 +225,13 @@ async function applyCommand(directory, state, command) {
     if (basename(directory) !== 'strix_runs') throw failure('Launch requires a directory named strix_runs.', 422)
     if (!Array.isArray(command.targets) || command.targets.length < 1 || command.targets.length > 500) throw failure('Provide 1 to 500 targets.')
     const targets = command.targets.map(validateTarget)
-    await binaries()
+    const baseCommand = command.baseCommand === undefined ? 'strix -n' : command.baseCommand
+    parseBaseCommand(baseCommand)
+    await kittyBinary(directory)
+    await commandForJob(directory, { baseCommand, target: targets[0] })
     for (const target of targets) {
       state.jobs.push({
-        id: randomUUID(), target, status: 'queued', createdAt: now(),
+        id: randomUUID(), target, baseCommand, status: 'queued', createdAt: now(),
         startedAt: null, endedAt: null, runId: null, error: null, exitCode: null,
       })
     }
@@ -236,12 +289,12 @@ async function runJob(directory, id) {
   const state = await readJSON(p.queue, initial())
   const job = state.jobs.find(item => item.id === id)
   if (!job) throw failure('Queue job missing.', 404)
-  const { strix } = await binaries()
+  const { executable, args } = await commandForJob(directory, job)
   const existing = new Set((await readdir(directory, { withFileTypes: true }))
     .filter(entry => entry.isDirectory()).map(entry => entry.name))
   const runtimePath = join(p.runtime, id + '.json')
   let runId = null
-  const child = spawn(strix, ['-n', '--target=' + job.target], {
+  const child = spawn(executable, args, {
     cwd: dirname(directory), stdio: 'inherit', env: process.env,
   })
   const began = { pid: process.pid, strixPid: child.pid, startedAt: now() }
@@ -317,8 +370,8 @@ async function launch(directory, state) {
   if (!candidates.length || count >= state.maxConcurrent) return
   const activeTargets = new Set(state.jobs.filter(job => ['starting', 'running'].includes(job.status)).map(job => job.target))
   let activeCount = count
-  let bins
-  try { bins = await binaries() }
+  let kittyBinaryPath
+  try { kittyBinaryPath = await kittyBinary(directory) }
   catch (error) {
     for (const job of candidates) {
       job.status = 'failed'
@@ -331,6 +384,16 @@ async function launch(directory, state) {
   }
   for (const job of candidates) {
     if (activeCount >= state.maxConcurrent || activeTargets.has(job.target)) break
+    let executable
+    try { ({ executable } = await commandForJob(directory, job)) }
+    catch (error) {
+      job.status = 'failed'
+      job.endedAt = now()
+      job.error = error.message
+      state.updatedAt = now()
+      await atomicJSON(layout(directory).queue, state)
+      continue
+    }
     activeCount++
     activeTargets.add(job.target)
     job.status = 'starting'
@@ -339,12 +402,12 @@ async function launch(directory, state) {
     await atomicJSON(layout(directory).queue, state)
     const title = 'Strix - ' + job.target.slice(0, 85)
     try {
-      const kitty = spawn(bins.kitty, [
+      const kitty = spawn(kittyBinaryPath, [
         '--detach', '--hold', '--directory', dirname(directory), '--title', title,
         process.execPath, script, '--run-job', directory, job.id,
       ], {
         cwd: dirname(directory), detached: true, stdio: 'ignore',
-        env: { ...process.env, STRIX_UI_STRIX_BIN: bins.strix },
+        env: { ...process.env, STRIX_UI_STRIX_BIN: executable },
       })
       kitty.unref()
       kitty.once('error', async error => {

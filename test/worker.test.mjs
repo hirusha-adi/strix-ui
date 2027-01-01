@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile, chmod } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { ensureWorker, readQueue, sendCommand } from '../server/worker.mjs'
+import { ensureWorker, parseBaseCommand, readQueue, sendCommand } from '../server/worker.mjs'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function until(read, predicate, timeout = 11000) {
@@ -35,16 +35,18 @@ async function setup(t) {
     '#!/usr/bin/env node',
     "const fs=require('node:fs')",
     "const path=require('node:path')",
-    "const target=process.argv.slice(2).find(x=>x.startsWith('--target=')).slice(9)",
+    "const argv=process.argv.slice(2)",
+    "const attached=argv.find(x=>x.startsWith('--target='))",
+    "const target=attached?attached.slice(9):argv[argv.indexOf('--target')+1]",
     "const root=path.join(process.cwd(),'strix_runs')",
     "const id=target.replace(/[^a-z0-9]/gi,'-')+'-'+process.pid",
     "const dir=path.join(root,id)",
     "fs.mkdirSync(dir)",
     "const started=new Date().toISOString()",
-    "fs.writeFileSync(path.join(dir,'run.json'),JSON.stringify({status:'running',start_time:started,targets_info:[{original:target}]}))",
+    "fs.writeFileSync(path.join(dir,'run.json'),JSON.stringify({status:'running',start_time:started,targets_info:[{original:target}],argv,cwd:process.cwd()}))",
     "fs.writeFileSync(path.join(dir,'strix.log'),'Started '+target+'\\n')",
     "setTimeout(()=>{",
-    " fs.writeFileSync(path.join(dir,'run.json'),JSON.stringify({status:'completed',start_time:started,end_time:new Date().toISOString(),targets_info:[{original:target}]}))",
+    " fs.writeFileSync(path.join(dir,'run.json'),JSON.stringify({status:'completed',start_time:started,end_time:new Date().toISOString(),targets_info:[{original:target}],argv,cwd:process.cwd()}))",
     " fs.appendFileSync(path.join(dir,'strix.log'),'Finished\\n')",
     " process.exit(2)",
     "},700)",
@@ -169,4 +171,47 @@ test('launching from a folder with another name is rejected', async t => {
     error => error.status === 422 && /strix_runs/.test(error.message))
   const queue = await readQueue(other)
   if (queue.worker.pid) process.kill(queue.worker.pid, 'SIGTERM')
+})
+
+test('base commands keep quoted arguments and substitute unusual targets literally', async t => {
+  const { directory, parent } = await setup(t)
+  const spacedExecutable = join(parent, 'fake strix')
+  await writeFile(spacedExecutable, await readFile(join(parent, 'strix')))
+  await chmod(spacedExecutable, 0o755)
+  const target = 'odd target ; $HOME | $(touch nope) "quote"'
+  const baseCommand = '"' + spacedExecutable + '" -n --label "scan set" --target={target}'
+  const queued = await sendCommand(directory, { type: 'enqueue', targets: [target], baseCommand })
+  assert.equal(queued.jobs[0].baseCommand, baseCommand)
+  const ended = await until(() => readQueue(directory), queue => queue.jobs[0].status === 'completed')
+  const job = ended.jobs[0]
+  const record = JSON.parse(await readFile(join(directory, job.runId, 'run.json'), 'utf8'))
+  assert.deepEqual(record.argv, ['-n', '--label', 'scan set', '--target=' + target])
+  assert.equal(record.cwd, parent)
+  assert.equal(record.targets_info[0].original, target)
+})
+
+test('base commands append targets without duplicating trailing target flags', async t => {
+  const { directory } = await setup(t)
+  const command = 'strix -n --label "scan set" --target'
+  const queued = await sendCommand(directory, { type: 'enqueue', targets: ['example.test'], baseCommand: command })
+  assert.equal(queued.jobs[0].baseCommand, command)
+  const ended = await until(() => readQueue(directory), queue => queue.jobs[0].status === 'completed')
+  const record = JSON.parse(await readFile(join(directory, ended.jobs[0].runId, 'run.json'), 'utf8'))
+  assert.deepEqual(record.argv, ['-n', '--label', 'scan set', '--target', 'example.test'])
+})
+
+test('base command parser rejects shell syntax and unfinished quoting', async t => {
+  assert.deepEqual(parseBaseCommand('strix -n --target="{target}"'), ['strix', '-n', '--target={target}'])
+  assert.throws(() => parseBaseCommand('strix -n; touch bad'), error => error.status === 400)
+  assert.throws(() => parseBaseCommand('strix -n | cat'), error => error.status === 400)
+  assert.throws(() => parseBaseCommand('strix "unfinished'), error => error.status === 400)
+  assert.throws(() => parseBaseCommand('  '), error => error.status === 400)
+  const { directory } = await setup(t)
+  await assert.rejects(() => sendCommand(directory, {
+    type: 'enqueue', targets: ['example.test'], baseCommand: 'strix -n && touch bad',
+  }), error => error.status === 400)
+  await assert.rejects(() => sendCommand(directory, {
+    type: 'enqueue', targets: ['example.test'], baseCommand: '/definitely/missing/strix -n',
+  }), error => error.status === 422)
+  assert.equal((await readQueue(directory)).jobs.length, 0)
 })

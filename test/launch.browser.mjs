@@ -48,12 +48,13 @@ test('queues targets, reorders them, opens a run, and saves concurrency on deskt
   })
   await page.route('**/api/queue', async route => payload(route, snapshot()))
   await page.route('**/api/jobs', async route => {
-    const submitted = route.request().postDataJSON().targets
-    accepted.push(submitted)
+    const { targets: submitted, baseCommand } = route.request().postDataJSON()
+    accepted.push({ targets: submitted, baseCommand })
     for (const target of submitted) {
       queue.jobs.push({
         id: `00000000-0000-4000-8000-${String(nextId++).padStart(12, '0')}`,
         target,
+        baseCommand,
         status: 'queued',
         createdAt: '2027-01-01T00:00:00Z',
         startedAt: null,
@@ -89,7 +90,13 @@ test('queues targets, reorders them, opens a run, and saves concurrency on deskt
   try {
     await page.goto(origin + '/#/launch')
     await page.getByRole('heading', { name: 'New scans' }).waitFor()
+    assert.equal(await page.getByRole('textbox', { name: 'Base command' }).inputValue(), 'strix -n')
     await page.getByRole('textbox', { name: 'Targets' }).fill('example.org\nhttps://app.example.org\n./project')
+    await page.getByText('strix -n --target example.org', { exact: true }).waitFor()
+    await page.getByRole('textbox', { name: 'Base command' }).fill('strix -n --target')
+    await page.getByText('strix -n --target example.org', { exact: true }).waitFor()
+    await page.getByRole('textbox', { name: 'Base command' }).fill('strix -n --scan-mode deep {target}')
+    await page.getByText('strix -n --scan-mode deep example.org', { exact: true }).waitFor()
     await page.locator('input[type=file]').setInputFiles({
       name: 'more-targets.csv',
       mimeType: 'text/csv',
@@ -98,7 +105,14 @@ test('queues targets, reorders them, opens a run, and saves concurrency on deskt
     await page.getByText('4 targets', { exact: true }).waitFor()
     await page.getByRole('button', { name: 'Queue 4 scans' }).click()
     await page.getByText('4 targets were added to the queue.').waitFor()
-    assert.deepEqual(accepted, [['example.org', 'https://app.example.org', './project', './another-project']])
+    assert.deepEqual(accepted, [{
+      targets: ['example.org', 'https://app.example.org', './project', './another-project'],
+      baseCommand: 'strix -n --scan-mode deep {target}',
+    }])
+    await page.locator('.launch-job-command').first().getByText('strix -n --scan-mode deep {target}').waitFor()
+    await page.reload()
+    await page.waitForFunction(() => document.querySelector('#launch-base-command')?.value === 'strix -n --scan-mode deep {target}')
+    assert.equal(await page.getByRole('textbox', { name: 'Base command' }).inputValue(), 'strix -n --scan-mode deep {target}')
     await page.getByRole('button', { name: 'Move ./another-project to top' }).click()
     assert.deepEqual(moved, [{ target: './another-project', destination: 0 }])
     await page.getByRole('button', { name: 'Remove ./project from queue' }).click()
@@ -135,6 +149,10 @@ test('queues targets, reorders them, opens a run, and saves concurrency on deskt
     await noOverflow()
     await page.getByRole('link', { name: 'View queue' }).click()
     await page.getByRole('heading', { name: 'New scans' }).waitFor()
+    queue.jobs[1].baseCommand = '<img src=x onerror=alert(1)>'
+    await page.getByRole('button', { name: 'Refresh queue' }).click()
+    await page.locator('.launch-job-command').getByText('<img src=x onerror=alert(1)>').waitFor()
+    assert.equal(await page.locator('.launch-job-main img').count(), 0)
     await noOverflow()
     assert.deepEqual(errors, [])
   } finally { await page.close() }

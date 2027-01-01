@@ -11,6 +11,11 @@
 .run-nav a { font-size: 13.5px; white-space: nowrap; }
 .run-nav small { background: var(--surface); padding: 1px 6px; border-radius: 5px; font-size: 11px; }
 .findings-table .finding-link { width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.findings-toolbar { flex-wrap: wrap; }
+.findings-toolbar .search-field { width: min(100%, 350px); margin-right: 0; }
+.finding-date { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.finding-date input { width: 145px; min-height: 38px; color: var(--text); background: var(--panel); border: 1px solid var(--border); font-size: 12px; }
+.finding-date input:focus { border-color: var(--accent); box-shadow: none; }
 .finding-link a { font-weight: 530; }
 .finding-link small { display: block; font-family: var(--mono); font-size: 11.5px; margin-top: 5px; color: var(--muted); }
 .finding-link small span { display: none; }
@@ -45,6 +50,7 @@
   .finding-link small span { display: inline; }
 }
 @media (max-width: 760px) {
+  .findings-toolbar .search-field { width: 100%; }
   .findings-table .date-col, .findings-table .go-col { display: none; }
   .findings-table { font-size: 12.5px; }
   .findings-table .severity-tag { font-size: 10px; padding: 3px 6px; }
@@ -71,16 +77,31 @@
 .finding-meta b { color: var(--text); }
 .finding-meta time { margin-left: auto; }
 .finding-meta + .prose { padding-top: 18px; }
+.revision-history { border-top: 1px solid var(--border); padding: 24px 54px 36px; }
+.revision-history h2 { font-size: 17px; margin: 0 0 5px; }
+.revision-history h2 span { color: var(--muted); font: 12px var(--mono); margin-left: 5px; }
+.revision-history > p { color: var(--muted); font-size: 12px; margin: 0 0 18px; }
+.revision-history ol { list-style: none; padding: 0; margin: 0; border-left: 1px solid #454545; }
+.revision-history li { position: relative; padding: 0 0 22px 20px; color: #ccc; font-size: 12px; line-height: 1.6; }
+.revision-history li:last-child { padding-bottom: 0; }
+.revision-history li::before { content: ''; position: absolute; left: -4px; top: 5px; width: 7px; height: 7px; background: #aaa; border-radius: 50%; }
+.revision-heading { display: flex; flex-wrap: wrap; gap: 5px 13px; }
+.revision-heading strong { color: var(--text); font-weight: 600; }
+.revision-heading span, .revision-history li > small { color: var(--muted); }
+.revision-history li p { margin: 7px 0; white-space: pre-line; }
+.revision-fields { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px; margin-top: 8px; }
+.revision-fields b { color: var(--muted); font-weight: 500; margin-right: 3px; }
+.revision-fields code { color: #ccc; background: #222; padding: 1px 5px; border-radius: 3px; }
 .prose p { white-space: pre-line; }
 .prose :is(h1,h2,h3,h4) { scroll-margin-top: 32px; }
 @media (max-width: 1050px) {
   .reader { grid-template-columns: 190px minmax(0, 1fr); gap: 14px; }
-  .document-view > .prose, .finding-meta { padding-inline: 28px; }
+  .document-view > .prose, .finding-meta, .revision-history { padding-inline: 28px; }
 }
 @media (max-width: 860px) {
   .reader { display: block; }
   .reader .outline { display: none; }
-  .document-view > .prose, .finding-meta { padding-inline: 20px; }
+  .document-view > .prose, .finding-meta, .revision-history { padding-inline: 20px; }
   .finding-meta time { margin: 0; }
 }
 @media (max-width: 640px) {

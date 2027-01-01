@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react'
 import {
-  Activity as ActivityIcon, ArrowLeft, ChartNoAxesCombined, ChevronRight, Download, FileText, FolderOpen, Globe, ShieldAlert, Terminal, TriangleAlert,
+  Activity as ActivityIcon, ArrowLeft, ChartNoAxesCombined, ChevronRight, Download, FileText, FolderOpen, GitCompareArrows, Globe, ShieldAlert, Terminal, TriangleAlert,
 } from 'lucide-react'
 import {
   duration, fileUrl, formatSize, hasFile, runHref, severities, target, titleCase,
@@ -12,6 +12,7 @@ import { Logs } from './Logs'
 import { Activity } from './Activity'
 import { Coverage } from './Coverage'
 import { FindingDetail, Report, reportPath } from './Reader'
+import { Compare } from './Compare'
 import './results.css'
 
 type ListProps = { runs: Run[]; route: Route }
@@ -20,14 +21,28 @@ export function Findings({ runs, route, scope }: ListProps & { scope?: Run }) {
   const { params, update } = route
   const query = params.get('q') || ''
   const severity = params.get('severity') || ''
+  const cwe = params.get('cwe') || ''
+  const confidence = params.get('confidence') || ''
+  const fixEffort = params.get('effort') || ''
+  const after = params.get('after') || ''
+  const before = params.get('before') || ''
   const runId = params.get('run') || ''
   const sort = params.get('sort') || 'severity'
   const dir = params.get('order') === 'asc' ? 1 : -1
   const items = runs.flatMap(run => run.findings.map(finding => ({ run, finding })))
   const levels = [...new Set([...severities, ...items.map(item => item.finding.severity)])]
+  const cwes = [...new Set(items.map(item => item.finding.cwe).filter(Boolean))].sort()
+  const confidenceLevels = [...new Set(items.map(item => item.finding.confidence).filter(Boolean))].sort()
+  const efforts = [...new Set(items.map(item => item.finding.fixEffort).filter(Boolean))].sort()
   const matching = items.filter(({ run, finding }) =>
     (!severity || finding.severity === severity) && (!runId || run.id === runId) &&
-    [finding.id, finding.title, finding.endpoint, finding.target, ...run.targets, run.id].join(' ').toLowerCase().includes(query.toLowerCase().trim())
+    (!cwe || finding.cwe === cwe) && (!confidence || finding.confidence === confidence) &&
+    (!fixEffort || finding.fixEffort === fixEffort) &&
+    (!after || !!finding.timestamp && finding.timestamp.slice(0, 10) >= after) &&
+    (!before || !!finding.timestamp && finding.timestamp.slice(0, 10) <= before) &&
+    [finding.id, finding.title, finding.endpoint, finding.target, finding.cwe,
+      finding.confidence, finding.fixEffort, ...run.targets, run.id]
+      .join(' ').toLowerCase().includes(query.toLowerCase().trim())
   ).sort(({ finding: a }, { finding: b }) => {
     if (sort === 'date') return dir * (a.timestamp || '').localeCompare(b.timestamp || '')
     if (sort === 'cvss') return dir * ((a.cvss ?? -1) - (b.cvss ?? -1))
@@ -36,15 +51,28 @@ export function Findings({ runs, route, scope }: ListProps & { scope?: Run }) {
   })
   const { visible, footer } = usePage(route, matching, 'finding')
   return <>
-    <div className="toolbar">
+    <div className="toolbar findings-toolbar">
       <SearchBox placeholder="Search findings..." value={query} onChange={q => update({ q })} />
       {!scope && <Filter label="All runs" value={runId} icon={<Globe size={16} />}
         options={runs.map(run => [run.id, target(run) + ' · ' + run.id])} onChange={run => update({ run })} />}
       <Filter label="All severities" value={severity} icon={<TriangleAlert size={16} />}
         options={levels.map(s => [s, titleCase(s)])} onChange={severity => update({ severity })} />
+      <Filter label="All CWEs" value={cwe} options={cwes.map(value => [value, value])}
+        onChange={cwe => update({ cwe })} />
+      <Filter label="All confidence levels" value={confidence}
+        options={confidenceLevels.map(value => [value, titleCase(value)])}
+        onChange={confidence => update({ confidence })} />
+      <Filter label="All fix efforts" value={fixEffort}
+        options={efforts.map(value => [value, titleCase(value)])}
+        onChange={effort => update({ effort })} />
+      <label className="finding-date">From <input type="date" className="form-control" aria-label="Findings from date"
+        value={after} max={before || undefined} onChange={event => update({ after: event.target.value })} /></label>
+      <label className="finding-date">To <input type="date" className="form-control" aria-label="Findings to date"
+        value={before} min={after || undefined} onChange={event => update({ before: event.target.value })} /></label>
     </div>
     {!visible.length ? <Empty title={items.length ? 'No matching findings' : 'No findings recorded'}>
-      {items.length > 0 && <button className="action" onClick={() => update({ severity: '', q: '', run: '' })}>Clear filters</button>}
+      {items.length > 0 && <button className="action" onClick={() => update({ severity: '', q: '', run: '',
+        cwe: '', confidence: '', effort: '', after: '', before: '' })}>Clear filters</button>}
     </Empty> :
       <div className="card table-panel">
         <table className="table data-table findings-table">
@@ -62,7 +90,9 @@ export function Findings({ runs, route, scope }: ListProps & { scope?: Run }) {
             return <tr key={run.id + '/' + f.id} onClick={() => location.hash = href}>
               <td><Severity value={f.severity} /></td>
               <td className="finding-link"><a href={href}>{f.title}</a>
-                <small>{f.id}{!scope && <span> · {target(run)}</span>}</small></td>
+                <small>{f.id}{f.cwe && ` · ${f.cwe}`}{f.confidence && ` · ${titleCase(f.confidence)} confidence`}
+                  {f.fixEffort && ` · ${titleCase(f.fixEffort)} fix effort`}
+                  {!scope && <span> · {target(run)}</span>}</small></td>
               {!scope && <td className="origin-col"><a href={runHref(run.id)} onClick={e => e.stopPropagation()}>{target(run)}</a></td>}
               <td className="score">{f.cvss?.toFixed(1) ?? '—'}</td>
               <td className="date-col"><Stamp time={f.timestamp} /></td>
@@ -104,25 +134,46 @@ export function Reports({ runs, route }: ListProps) {
   </>
 }
 
-export function RunDetail({ run, route, refresh }: { run: Run; route: Route; refresh: ReactNode }) {
+export function RunDetail({ run, runs = [run], route, refresh }: {
+  run: Run; runs?: Run[]; route: Route; refresh: ReactNode
+}) {
   const tab = route.parts[2] || (run.status === 'running' ? 'logs' : 'findings')
   const sub = route.parts[3]
   const previous = new URLSearchParams(route.params)
   const from = previous.get('from')
+  const returnQuery = previous.get('return') || ''
   previous.delete('from')
+  previous.delete('return')
+  previous.delete('with')
   const [back, label] = from === 'findings' ? ['#/findings','All findings'] :
     from === 'run' ? [runHref(run.id),'Run findings'] :
     from === 'reports' ? ['#/reports','Reports'] : ['#/runs','Scan runs']
+  const runReturn = new URLSearchParams(previous)
+  if (from === 'run' && returnQuery) {
+    runReturn.set('from', 'runs')
+    runReturn.set('return', returnQuery)
+  }
+  const backSearch = from === 'runs' ? returnQuery :
+    from === 'run' && returnQuery ? runReturn.toString() :
+    from && previous.size ? previous.toString() : ''
+  const tabHref = (id: string) => {
+    const options = from === 'runs' ? new URLSearchParams({ from: 'runs' }) : new URLSearchParams(route.params)
+    if (from === 'runs' && returnQuery) options.set('return', returnQuery)
+    if (id === 'compare' && route.params.get('with')) options.set('with', route.params.get('with')!)
+    if (id !== 'compare') options.delete('with')
+    return runHref(run.id, id) + (options.size ? '?' + options : '')
+  }
   const tabs = [
     { id: 'logs', name: 'Logs', icon: Terminal },
     { id: 'findings', name: 'Findings', icon: ShieldAlert, count: run.findings.length },
+    { id: 'compare', name: 'Compare', icon: GitCompareArrows },
     { id: 'report', name: 'Report', icon: FileText },
     { id: 'coverage', name: 'Coverage', icon: ChartNoAxesCombined },
     { id: 'activity', name: 'Activity', icon: ActivityIcon },
     { id: 'files', name: 'Files', icon: FolderOpen, count: run.files.length }
   ]
   return <>
-    <a href={back + (from && previous.size ? '?' + previous : '')} className="back-link"><ArrowLeft size={15} />{label}</a>
+    <a href={back + (backSearch ? '?' + backSearch : '')} className="back-link"><ArrowLeft size={15} />{label}</a>
     <div className="detail-heading">
       <h1>{target(run)}</h1><Status value={run.status} />{refresh}
     </div>
@@ -131,7 +182,7 @@ export function RunDetail({ run, route, refresh }: { run: Run; route: Route; ref
     </div>
     {run.warnings.map((message, i) => <div className="warning-line" key={i}>{message}</div>)}
     <nav className="main-nav run-nav" aria-label="Run sections">
-      {tabs.map(({ id, name, icon: Icon, count }) => <a key={id} aria-current={tab === id ? 'page' : undefined} href={runHref(run.id, id)}>
+      {tabs.map(({ id, name, icon: Icon, count }) => <a key={id} aria-current={tab === id ? 'page' : undefined} href={tabHref(id)}>
         <Icon size={16} />{name}{count !== undefined && <small>{count}</small>}
       </a>)}
     </nav>
@@ -139,6 +190,7 @@ export function RunDetail({ run, route, refresh }: { run: Run; route: Route; ref
       tab === 'logs' ? <Logs run={run} /> :
       tab === 'report' ? <Report run={run} /> :
       tab === 'coverage' ? <Coverage run={run} route={route} /> :
+      tab === 'compare' ? <Compare run={run} runs={runs} route={route} /> :
       tab === 'activity' ? <Activity run={run} route={route} /> :
       sub ? <FindingDetail run={run} id={sub} /> :
       <Findings route={route} runs={[run]} scope={run} />}

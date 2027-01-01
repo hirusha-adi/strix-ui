@@ -1,0 +1,40 @@
+.compare-page { display: grid; gap: 22px; }
+.compare-selector { display: flex; justify-content: space-between; align-items: end; gap: 24px; padding: 20px; }
+.compare-selector h2 { display: flex; align-items: center; gap: 9px; font-size: 17px; margin-bottom: 9px; }
+.compare-selector p { margin: 0; color: var(--muted); font-size: 12px; }
+.compare-selector p strong { color: var(--text); font-weight: 560; }
+.compare-selector label { display: grid; gap: 7px; min-width: min(100%, 360px); color: var(--muted); font-size: 12px; }
+.compare-selector select { background: #181818; color: var(--text); font-size: 12px; min-width: 0; }
+.compare-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.compare-summary .card { padding: 18px; gap: 8px; }
+.compare-summary small, .compare-deltas small { color: var(--muted); font-size: 12px; }
+.compare-summary strong { font-size: 26px; font-weight: 600; }
+.compare-deltas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 19px 22px; }
+.compare-deltas > div { display: grid; gap: 5px; }
+.compare-deltas > div + div { border-left: 1px solid var(--border); padding-left: 22px; }
+.compare-deltas strong { font: 20px var(--mono); }
+.compare-deltas span { display: flex; align-items: center; gap: 6px; color: var(--muted); font: 11px var(--mono); }
+.compare-caution { display: flex; gap: 9px; align-items: flex-start; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.compare-caution svg { flex: none; margin-top: 1px; }
+.compare-group h3 { font-size: 13px; margin: 0 0 10px; }
+.compare-group h3 span { color: var(--muted); margin-left: 5px; }
+.compare-group > p { color: var(--muted); font-size: 12px; margin: -3px 0 12px; }
+.compare-list { overflow: hidden; }
+.compare-finding { display: flex; align-items: flex-start; gap: 13px; padding: 15px 18px; min-width: 0; }
+.compare-finding + .compare-finding, .compare-change + .compare-change { border-top: 1px solid var(--border); }
+.compare-finding > div { min-width: 0; }
+.compare-finding a { color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
+.compare-finding small { display: block; color: var(--muted); font: 11px/1.6 var(--mono); overflow-wrap: anywhere; margin-top: 3px; }
+.compare-change > small { display: block; color: var(--muted); font-size: 11px; padding: 0 18px 15px 18px; }
+.compare-change > small a { color: var(--text); }
+.compare-empty { padding: 24px; color: var(--muted); font-size: 13px; }
+@media (max-width: 760px) {
+  .compare-selector { align-items: stretch; flex-direction: column; }
+  .compare-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .compare-deltas { gap: 16px; }
+  .compare-deltas > div + div { padding-left: 16px; }
+}
+@media (max-width: 540px) {
+  .compare-deltas { grid-template-columns: minmax(0, 1fr); }
+  .compare-deltas > div + div { border-left: 0; border-top: 1px solid var(--border); padding: 13px 0 0; }
+}

@@ -35,7 +35,7 @@ Before opening a Kitty window, the queue checks all runs in the selected `strix_
 - **Compare** groups repeat scans with the same target set and shows newly observed, changed, and missing findings alongside coverage and cost differences. Missing findings are described as resolved only when both scans have confirmed complete coverage.
 - **Reports** displays Markdown reports and embedded results from `run.json`.
 - **Coverage** separates reviewed surfaces from gaps, filters by outcome or agent, and shows earlier assessments of each surface.
-- **Activity** shows usage, agents, notes, tasks, threat models, and test objects. Its agent timeline browses messages and tool events from `agents.db` by agent, event type, or text.
+- **Activity** shows usage, agents, notes, tasks, threat models, and test objects. Its agent timeline presents messages and tool events from `agents.db` as an expandable, newest-first feed that you can filter by agent, event type, or text.
 - **Files** previews Markdown, CSV, JSON, SARIF, logs, and agent sessions. It also offers downloads.
 
 Run data refreshes every 15 seconds while the tab is visible. Settings can change the interval. Press `/` to focus a search box. Run status comes from Strix's files. A stale run may still say “Running” if Strix stopped before updating its metadata. New scan shows the queue process state separately.

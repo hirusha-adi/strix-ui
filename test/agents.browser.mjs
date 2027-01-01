@@ -48,6 +48,18 @@ test('browses agent history and follows related notes, tasks and findings', asyn
   const button = name => page.getByRole('button', { name, exact: true })
   await page.goto('http://127.0.0.1:' + server.address().port + '/#/runs/scan%201/activity')
   await text('24 events').waitFor()
+  const feed = page.locator('.agent-feed')
+  await feed.waitFor()
+  assert.equal(await feed.locator('.agent-event').count(), 15)
+  assert.match(await feed.locator('.agent-event').first().locator('summary').innerText(), /Tool result/)
+  assert.equal(await feed.evaluate(element => element.classList.contains('card')), false)
+  const rowAppearance = await feed.locator('.agent-event').nth(1).evaluate(element => {
+    const style = getComputedStyle(element)
+    const background = style.backgroundColor
+    return { top: style.borderTopWidth, bottom: style.borderBottomWidth,
+      transparent: background === 'transparent' || background === 'rgba(0, 0, 0, 0)' }
+  })
+  assert.deepEqual(rowAppearance, { top: '0px', bottom: '0px', transparent: true })
   await button('Next page').click()
   await text('Entry 1').waitFor()
   await page.getByLabel('Timeline page').fill('1')
@@ -55,6 +67,7 @@ test('browses agent history and follows related notes, tasks and findings', asyn
   await text('Tool result').waitFor()
   await button('Newest first').click()
   await text('Entry 1').waitFor()
+  assert.match(await page.locator('.agent-event').first().locator('summary').innerText(), /Entry 1/)
   await page.getByPlaceholder('Filter agents...').fill('review')
   await page.getByRole('button', { name: /Documentation reviewer/ }).click()
   await text('2 events').waitFor()
@@ -72,6 +85,7 @@ test('browses agent history and follows related notes, tasks and findings', asyn
   await text('Part 1 / 2').waitFor()
   await page.setViewportSize({ width: 360, height: 840 })
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  assert.ok(await feed.evaluate(element => element.getBoundingClientRect().width <= innerWidth))
   await text('1 note').click()
   await text('Related note').waitFor()
   assert.equal(await text('Other note').count(), 0)

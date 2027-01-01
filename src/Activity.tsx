@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  ArrowLeft, ArrowDown, ArrowUp, Bot, ChevronDown, ChevronLeft, ChevronRight, Database, FileJson, GitBranch,
-  ListFilter, ListTodo, Network, ScrollText, ShieldAlert, StickyNote,
+  ArrowLeft, ArrowDown, ArrowUp, Bot, BrainCircuit, ChevronDown, ChevronLeft, ChevronRight,
+  CornerDownRight, Database, FileJson, GitBranch, ListFilter, ListTodo, MessageSquareText,
+  Network, ScrollText, ShieldAlert, SquareTerminal, StickyNote,
 } from 'lucide-react'
 import {
   displayValue, hasFile, parseJSON, record, runHref, titleCase, useText,
@@ -254,14 +255,20 @@ function EventItem({ run, row, agent, query }: { run: Run; row: EventRow; agent?
   const [open, setOpen] = useState(false)
   const kind = row.type === 'function_call' ? 'Tool call' : row.type === 'function_call_output'
     ? 'Tool result' : titleCase(row.role || row.type)
+  const Icon = row.type === 'function_call' ? SquareTerminal : row.type === 'function_call_output'
+    ? CornerDownRight : row.type === 'reasoning' ? BrainCircuit : MessageSquareText
+  const preview = row.text.trim()
   return <details className="agent-event" onToggle={e => setOpen(e.currentTarget.open)}>
     <summary>
-      <TimeLabel value={row.time} />
-      <span>
-        <span className="agent-kind"><b>{kind}</b>{row.name && <code>{row.name}</code>}{agent}</span>
-        <span className="agent-snippet">{row.text.slice(0, 240)}</span>
+      <span className="agent-event-avatar" aria-hidden="true"><Icon size={16} /></span>
+      <span className="agent-message">
+        <span className="agent-meta">
+          <span className="agent-kind"><b>{kind}</b>{row.name && <code>{row.name}</code>}{agent && <span>{agent}</span>}</span>
+          <TimeLabel value={row.time} />
+        </span>
+        <span className="agent-snippet">{preview ? preview.slice(0, 600) + (preview.length > 600 ? '…' : '') : 'No content recorded.'}</span>
       </span>
-      <ChevronRight size={16} />
+      <ChevronDown className="agent-event-chevron" size={16} aria-hidden="true" />
     </summary>
     {open && <EventBody run={run} row={row} query={query} />}
   </details>
@@ -300,7 +307,7 @@ function AgentTimeline({ run, route, entries }: { run: Run; route: Route; entrie
       {error ? <Empty title={error}><a href={runHref(run.id, 'files', database)}>Open database</a></Empty> :
         !data ? <Loading /> : !data.events.length ? <Empty title="No matching events">
           <button className="action" onClick={() => update({ q: '', kind: '', page: '' })}>Clear filters</button>
-        </Empty> : <div className="card table-panel">
+        </Empty> : <div className="agent-feed">
           {data.events.map(row => <EventItem run={run} row={row} key={row.id} query={params.get('q') || ''}
             agent={agent ? undefined : agents.get(row.agentId)?.title || row.agentId} />)}
         </div>}

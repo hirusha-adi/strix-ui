@@ -6,7 +6,7 @@ A local dashboard for browsing Strix scan results and queuing new scans. **Strix
 
 ## Get started
 
-You need Node.js 22.13 or newer and npm. To launch scans from the dashboard, you also need [Strix](https://github.com/usestrix/strix), [Kitty](https://sw.kovidgoyal.net/kitty/), and a graphical desktop session. Browsing existing runs does not require Strix or Kitty.
+You need Node.js 22.13 or newer and npm. To launch scans from the dashboard, you also need [Strix](https://github.com/usestrix/strix), [Kitty](https://sw.kovidgoyal.net/kitty/), and a graphical desktop session. Automatic scan handoff currently requires Linux. Browsing existing runs does not require Strix or Kitty.
 
 ```sh
 npm ci
@@ -34,3 +34,5 @@ Queued and running scans continue if you close the browser or web server. Start 
 ## Local API
 
 Open **Local API** in the sidebar for the endpoints used to list runs, check progress, and manage queued scans. The server listens on `127.0.0.1` and the API has no authentication.
+
+For file formats, scan lifecycle, queue behavior, and API examples, see the [detailed documentation](docs/README.md).

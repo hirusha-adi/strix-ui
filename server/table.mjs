@@ -23,6 +23,19 @@ export async function readTable(filename, params, send) {
   const where = session ? 'WHERE session_id = ?' : ''
   const args = session ? [session] : []
   const order = table === 'agent_messages' ? 'id' : 'created_at, session_id'
+  return withAgentDatabase(filename, async db => {
+    const total = db.prepare(`SELECT count(*) AS total FROM ${table} ${where}`).get(...args).total
+    // A single message can be much larger than an ordinary result row. Keep
+    // the snapshot open until the response has consumed the page iterator.
+    const rows = db.prepare(`
+      SELECT ${columns.join(', ')} FROM ${table} ${where}
+      ORDER BY ${order} LIMIT ? OFFSET ?
+    `).iterate(...args, limit, offset)
+    return await send({ table, columns, total, offset, limit }, rows)
+  })
+}
+
+export async function withAgentDatabase(filename, read) {
   // Use a new immutable snapshot for each page. This also avoids creating
   // journal or shared-memory files in the scan directory.
   const { DatabaseSync } = await import('node:sqlite')
@@ -41,14 +54,7 @@ export async function readTable(filename, params, send) {
       db = new DatabaseSync(copy, { readOnly: true })
     }
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON')
-    const total = db.prepare(`SELECT count(*) AS total FROM ${table} ${where}`).get(...args).total
-    // A single message can be much larger than an ordinary result row. Keep
-    // the snapshot open until the response has consumed the page iterator.
-    const rows = db.prepare(`
-      SELECT ${columns.join(', ')} FROM ${table} ${where}
-      ORDER BY ${order} LIMIT ? OFFSET ?
-    `).iterate(...args, limit, offset)
-    return await send({ table, columns, total, offset, limit }, rows)
+    return await read(db)
   } catch {
     throw invalid('Unable to read this agent database', 422)
   } finally {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -15,15 +15,20 @@ async function setup(t) {
   await mkdir(run, { recursive: true })
   await mkdir(assets)
   await writeFile(join(assets, 'index.html'), '<html></html>')
-  const app = createApp(directory, assets)
-  app.listen(0, '127.0.0.1')
-  await once(app, 'listening')
+  let app
+  const restart = async () => {
+    if (app) await new Promise(resolve => app.close(resolve))
+    app = createApp(directory, assets)
+    app.listen(0, '127.0.0.1')
+    await once(app, 'listening')
+  }
+  await restart()
   t.after(async () => {
     await new Promise(resolve => app.close(resolve))
     await rm(root, { recursive: true, force: true })
   })
   const get = (url, options) => fetch(`http://127.0.0.1:${app.address().port}${url}`, options)
-  return { directory, run, assets, get }
+  return { directory, run, assets, get, restart }
 }
 
 test('lists run summaries and picks up new results without a restart', async t => {
@@ -148,4 +153,108 @@ test('refreshes changed runs and discards removed runs from the index', async t 
   assert.deepEqual(await read(), [])
   await mkdir(join(directory, 'new'))
   assert.equal((await read())[0].id, 'new')
+})
+
+const statusPath = '/api/runs/run%201/status'
+const logPath = '/api/runs/run%201/log'
+const follow = ({ nextOffset, fileId }) => logPath + '?' + new URLSearchParams({ offset: nextOffset, fileId })
+
+test('reports recorded progress, terminal failure, and report availability independently', async t => {
+  const { run, get } = await setup(t)
+  const status = async () => (await get(statusPath)).json()
+  const save = data => writeFile(join(run, 'run.json'), JSON.stringify(data))
+  const start = '2026-04-01T12:00:00.000Z'
+  await save({ status: 'running', start_time: start })
+  await writeFile(join(run, 'vulnerabilities.json'), '[{"id":"1"},{"id":"2"}]')
+  const running = await status()
+  assert.deepEqual(running, {
+    id: 'run 1', status: 'running', completed: false, finished: false,
+    startTime: start, endTime: null, lastUpdated: new Date(running.lastUpdated).toISOString(),
+    findings: 2, hasReport: false, warnings: [],
+  })
+  await save({ status: 'failed' })
+  const failed = await status()
+  assert.equal(failed.finished, true)
+  assert.equal(failed.completed, false)
+  await save({ status: 'completed', end_time: '2026-04-01T12:02:00Z' })
+  await writeFile(join(run, 'penetration_test_report.md'), '# Report')
+  const completed = await status()
+  assert.equal(completed.endTime, '2026-04-01T12:02:00.000Z')
+  assert.ok(completed.hasReport && completed.completed && completed.finished)
+})
+
+test('tails complete lines and resumes partial lines after the viewer restarts', async t => {
+  const { run, get, restart } = await setup(t)
+  const path = join(run, 'strix.log')
+  assert.equal((await get(logPath)).status, 404)
+  await writeFile(path, '')
+  assert.equal((await (await get(logPath)).json()).nextOffset, 0)
+  const prefix = 'x'.repeat(65536) + '\n'
+  await writeFile(path, prefix + 'first\npart')
+  const initial = await (await get(logPath)).json()
+  assert.equal(initial.text, 'first\npart')
+  assert.equal(initial.offset, prefix.length)
+  assert.equal(initial.nextOffset, initial.size)
+  assert.equal(initial.reset, false)
+  assert.equal(initial.modified, new Date(initial.modified).toISOString())
+  const added = 'ial\n✓\n'
+  await appendFile(path, added)
+  await restart()
+  const more = await (await get(follow(initial))).json()
+  assert.equal(more.text, added)
+  assert.equal(more.offset, initial.nextOffset)
+  assert.equal(more.nextOffset, initial.nextOffset + Buffer.byteLength(added))
+  assert.equal(more.fileId, initial.fileId)
+  assert.equal((await (await get(follow(more))).json()).text, '')
+})
+
+test('avoids splitting UTF-8 characters at the byte limit or between writes', async t => {
+  const { run, get } = await setup(t)
+  const path = join(run, 'strix.log')
+  const prefix = 'x'.repeat(65535)
+  const symbol = Buffer.from('🌙')
+  await writeFile(path, prefix + '🌙')
+  await appendFile(path, symbol.subarray(0, 2))
+  const first = await (await get(logPath + '?offset=0')).json()
+  assert.equal(first.text, prefix)
+  assert.equal(first.nextOffset, prefix.length)
+  const second = await (await get(follow(first))).json()
+  assert.equal(second.text, '🌙')
+  assert.equal(second.nextOffset, second.size - 2)
+  await appendFile(path, symbol.subarray(2))
+  const third = await (await get(follow(second))).json()
+  assert.equal(third.text, '🌙')
+  assert.equal(third.nextOffset, third.size)
+})
+
+test('resets log cursors when a file is truncated or replaced', async t => {
+  const { run, get } = await setup(t)
+  const path = join(run, 'strix.log')
+  await writeFile(path, 'original log')
+  const first = await (await get(logPath)).json()
+  await writeFile(path, 'new')
+  const shorter = await (await get(follow(first))).json()
+  assert.equal(shorter.reset, true)
+  assert.equal(shorter.text, 'new')
+  await rename(path, path + '.1')
+  await writeFile(path, 'replacement')
+  const replaced = await (await get(follow(shorter))).json()
+  assert.equal(replaced.reset, true)
+  assert.notEqual(replaced.fileId, shorter.fileId)
+  assert.equal(replaced.text, 'replacement')
+})
+
+test('rejects invalid cursors, encoded separators, and symlinked progress files', async t => {
+  const { directory, run, get, assets } = await setup(t)
+  await symlink(assets, join(directory, 'other'))
+  await symlink(join(assets, 'index.html'), join(run, 'strix.log'))
+  for (const endpoint of ['log', 'status']) {
+    assert.equal((await get('/api/runs/other/' + endpoint)).status, 404)
+    assert.equal((await get('/api/runs/..%2Fdist/' + endpoint)).status, 400)
+    assert.equal((await get('/api/runs/missing/' + endpoint)).status, 404)
+  }
+  assert.equal((await get(logPath)).status, 404)
+  for (const offset of ['', '-1', 'NaN', '3.5', '9007199254740992']) {
+    assert.equal((await get(logPath + '?offset=' + offset)).status, 400)
+  }
 })

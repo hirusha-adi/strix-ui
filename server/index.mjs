@@ -6,7 +6,8 @@ import { basename, extname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { invalid, listRuns, openFile } from './runs.mjs'
+import { invalid, listRuns, openFile, runStatus } from './runs.mjs'
+import { readLog } from './log.mjs'
 import { readTable } from './table.mjs'
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
@@ -31,10 +32,15 @@ async function serveFile(res, file, type) {
   await pipeline(file.createReadStream(), res)
 }
 
+function checkRun(id) {
+  if (!id || id.startsWith('.') || /[/\\\0:]/.test(id)) throw invalid('Invalid run ID')
+}
+
 async function artifact(res, directory, route, params) {
   const run = params.get('run')
   const path = params.get('path')
-  if (!run || run.startsWith('.') || run.includes('/') || !path) throw invalid('Expected a run and path')
+  checkRun(run)
+  if (!path) throw invalid('Expected a file path')
   const file = await openFile(directory, `${run}/${path}`)
   try {
     if (route === '/api/table') {
@@ -79,6 +85,13 @@ export function createApp(directory, assets = dist) {
         const index = await listRuns(directory, previous)
         previous = index.runs
         return json(res, index)
+      }
+      const progress = pathname.match(/^\/api\/runs\/([^/]+)\/(status|log)$/)
+      if (progress) {
+        const id = decodeURIComponent(progress[1])
+        checkRun(id)
+        if (progress[2] === 'log') return json(res, await readLog(directory, id, searchParams))
+        return json(res, await runStatus(directory, id, previous.find(run => run.id === id)))
       }
       if (pathname === '/api/file' || pathname === '/api/table') {
         return await artifact(res, directory, pathname, searchParams)

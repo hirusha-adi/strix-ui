@@ -160,6 +160,30 @@ async function describeRun(directory, id, previous) {
   }
 }
 
+const completedStates = new Set(['completed', 'complete', 'success', 'succeeded', 'done'])
+const terminalStates = new Set([
+  'failed', 'error', 'aborted', 'stopped', 'cancelled', 'canceled',
+  'interrupted', 'timed_out', 'timeout', 'terminated', 'finished',
+])
+
+export async function runStatus(directory, id, previous) {
+  const folder = await lstat(join(directory, id))
+  if (!folder.isDirectory()) throw invalid('Run unavailable', 404)
+  const run = await describeRun(directory, id, previous)
+  const { status, startTime, endTime, findings, files, warnings } = run
+  const completed = completedStates.has(status)
+  const lastUpdated = files.reduce((latest, file) => file.modified > latest ? file.modified : latest, '')
+  return {
+    id, status, completed,
+    finished: completed || terminalStates.has(status) || !!endTime,
+    startTime, endTime,
+    lastUpdated: lastUpdated || folder.mtime.toISOString(),
+    findings: findings.length,
+    hasReport: files.some(file => file.path === 'penetration_test_report.md'),
+    warnings,
+  }
+}
+
 export async function listRuns(directory, previous = []) {
   const byId = new Map(previous.map(run => [run.id, run]))
   const runs = []

@@ -1,0 +1,42 @@
+import { pathToFileURL } from 'node:url'
+import { invalid } from './runs.mjs'
+
+const tables = new Map([
+  ['agent_messages', ['id', 'session_id', 'message_data', 'created_at']],
+  ['agent_sessions', ['session_id', 'created_at', 'updated_at']],
+])
+
+export async function readTable(filename, params) {
+  const table = params.get('table') ?? 'agent_messages'
+  const columns = tables.get(table)
+  const offset = Number(params.get('offset') ?? 0)
+  const limit = Number(params.get('limit') ?? 50)
+  if (!columns) throw invalid('Unknown agent table')
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw invalid('Invalid page size or offset')
+  }
+
+  const session = params.get('session')
+  const where = session ? 'WHERE session_id = ?' : ''
+  const args = session ? [session] : []
+  const order = table === 'agent_messages' ? 'id' : 'created_at, session_id'
+  // Use a new immutable snapshot for each page. This also avoids creating
+  // journal or shared-memory files in the scan directory.
+  const { DatabaseSync } = await import('node:sqlite')
+  const uri = pathToFileURL(filename).href + '?mode=ro&immutable=1'
+  let db
+  try {
+    db = new DatabaseSync(uri, { readOnly: true })
+    db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON')
+    const total = db.prepare(`SELECT count(*) AS total FROM ${table} ${where}`).get(...args).total
+    const rows = db.prepare(`
+      SELECT ${columns.join(', ')} FROM ${table} ${where}
+      ORDER BY ${order} LIMIT ? OFFSET ?
+    `).all(...args, limit, offset)
+    return { table, columns, rows, total, offset, limit }
+  } catch {
+    throw invalid('Unable to read this agent database', 422)
+  } finally {
+    db?.close()
+  }
+}

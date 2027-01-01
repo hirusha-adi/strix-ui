@@ -1,0 +1,143 @@
+import { type ReactNode } from 'react'
+import {
+  ArrowLeft, ChevronRight, Download, FileText, FolderOpen, Globe, ShieldAlert, TriangleAlert,
+} from 'lucide-react'
+import {
+  duration, fileUrl, formatSize, hasFile, runHref, severities, target, titleCase, useText,
+  type Route, type Run
+} from './model'
+import { Empty, Filter, Loading, Markdown, RunLabel, SearchBox, Severity, SortHead, Stamp, Status, usePage } from './shared'
+import { Files } from './Files'
+import './results.css'
+
+const reportPath = 'penetration_test_report.md'
+type ListProps = { runs: Run[]; route: Route }
+
+export function Findings({ runs, route, scope }: ListProps & { scope?: Run }) {
+  const { params, update } = route
+  const query = params.get('q') || ''
+  const severity = params.get('severity') || ''
+  const runId = params.get('run') || ''
+  const sort = params.get('sort') || 'severity'
+  const dir = params.get('order') === 'asc' ? 1 : -1
+  const items = runs.flatMap(run => run.findings.map(finding => ({ run, finding })))
+  const levels = [...new Set([...severities, ...items.map(item => item.finding.severity)])]
+  const matching = items.filter(({ run, finding }) =>
+    (!severity || finding.severity === severity) && (!runId || run.id === runId) &&
+    [finding.id, finding.title, finding.endpoint, finding.target, ...run.targets, run.id].join(' ').toLowerCase().includes(query.toLowerCase().trim())
+  ).sort(({ finding: a }, { finding: b }) => {
+    if (sort === 'date') return dir * (a.timestamp || '').localeCompare(b.timestamp || '')
+    if (sort === 'cvss') return dir * ((a.cvss ?? -1) - (b.cvss ?? -1))
+    if (sort === 'title') return dir * a.title.localeCompare(b.title)
+    return dir * (levels.indexOf(b.severity) - levels.indexOf(a.severity) || (a.cvss ?? 0) - (b.cvss ?? 0))
+  })
+  const { visible, footer } = usePage(route, matching, 'finding')
+  return <>
+    <div className="toolbar">
+      <SearchBox placeholder="Search findings..." value={query} onChange={q => update({ q })} />
+      {!scope && <Filter label="All runs" value={runId} icon={<Globe size={16} />}
+        options={runs.map(run => [run.id, target(run) + ' · ' + run.id])} onChange={run => update({ run })} />}
+      <Filter label="All severities" value={severity} icon={<TriangleAlert size={16} />}
+        options={levels.map(s => [s, titleCase(s)])} onChange={severity => update({ severity })} />
+    </div>
+    {!visible.length ? <Empty title={items.length ? 'No matching findings' : 'No findings recorded'}>
+      {items.length > 0 && <button className="action" onClick={() => update({ severity: '', q: '', run: '' })}>Clear filters</button>}
+    </Empty> :
+      <div className="card table-panel">
+        <table className="table data-table findings-table">
+          <thead><tr>
+            <SortHead name="severity" defaultKey="severity" route={route}>Severity</SortHead>
+            <SortHead name="title" route={route}>Finding</SortHead>
+            {!scope && <th className="origin-col">Target</th>}
+            <SortHead name="cvss" route={route}>CVSS</SortHead>
+            <SortHead name="date" route={route} className="date-col">Found</SortHead>
+            <th className="go-col" />
+          </tr></thead>
+          <tbody>{visible.map(({ run, finding: f }) => {
+            const href = runHref(run.id, 'findings', f.id)
+            return <tr key={run.id + '/' + f.id} onClick={() => location.hash = href}>
+              <td><Severity value={f.severity} /></td>
+              <td className="finding-link"><a href={href}>{f.title}</a>
+                <small>{f.id}{!scope && <span> · {target(run)}</span>}</small></td>
+              {!scope && <td className="origin-col"><a href={runHref(run.id)} onClick={e => e.stopPropagation()}>{target(run)}</a></td>}
+              <td className="score">{f.cvss?.toFixed(1) ?? '—'}</td>
+              <td className="date-col"><Stamp time={f.timestamp} /></td>
+              <td className="go-col"><ChevronRight size={17} /></td>
+            </tr>
+          })}</tbody>
+        </table>
+      </div>}
+    {footer}
+  </>
+}
+
+export function Reports({ runs, route }: ListProps) {
+  const query = route.params.get('q') || ''
+  const reports = runs.filter(r => hasFile(r, reportPath))
+  const filtered = reports.filter(r => [...r.targets, r.name, r.id].join(' ').toLowerCase().includes(query.toLowerCase().trim()))
+  const { visible, footer } = usePage(route, filtered, 'report')
+  return <>
+    <div className="toolbar">
+      <SearchBox placeholder="Search reports..." value={query} onChange={q => route.update({ q })} />
+    </div>
+    {visible.length ? <div className="card report-list">
+      {visible.map(run => {
+        const file = run.files.find(f => f.path === reportPath)!
+        const href = runHref(run.id, 'report')
+        return <div className="report-entry" key={run.id}>
+          <RunLabel run={run} href={href} />
+          <span>{run.findings.length} findings</span>
+          <Stamp time={run.endTime || file.modified} />
+          <a href={href} className="action"><FileText size={16} />Read report</a>
+          <a href={fileUrl(run.id, reportPath, true)} className="action square" title={'Download ' + formatSize(file.size)}
+            aria-label={'Download report for ' + target(run)} download><Download size={16} /></a>
+        </div>
+      })}
+    </div> : <Empty title={reports.length ? 'No matching reports' : 'No final reports yet'} />}
+    {footer}
+  </>
+}
+
+function DocumentView({ run, path }: { run: Run; path: string }) {
+  const { text, error } = useText(run, path)
+  if (error) return <Empty title={path === reportPath ? 'No final report yet' : 'Document unavailable'}>
+    <a href={runHref(run.id, 'files')}>Browse run files</a>
+  </Empty>
+  if (text === null) return <Loading />
+  return <article className="card document-view">
+    <div className="doc-toolbar">
+      <a className="inline" href={runHref(run.id, 'files', path)}><FileText size={16} />{path}</a>
+      <a className="action" href={fileUrl(run.id, path, true)} download><Download size={16} />Download</a>
+    </div>
+    <Markdown>{text}</Markdown>
+  </article>
+}
+
+export function RunDetail({ run, route, refresh }: { run: Run; route: Route; refresh: ReactNode }) {
+  const tab = route.parts[2] || 'findings'
+  const sub = route.parts[3]
+  const tabs = [
+    { id: 'findings', name: 'Findings', icon: ShieldAlert, count: run.findings.length },
+    { id: 'report', name: 'Report', icon: FileText },
+    { id: 'files', name: 'Files', icon: FolderOpen, count: run.files.length }
+  ]
+  return <>
+    <a href="#/runs" className="back-link"><ArrowLeft size={15} />Scan runs</a>
+    <div className="detail-heading">
+      <h1>{target(run)}</h1><Status value={run.status} />{refresh}
+    </div>
+    <div className="run-meta">
+      <code>{run.id}</code><span>{titleCase(run.mode)} scan</span><Stamp time={run.startTime} /><span>{duration(run)}</span>
+    </div>
+    {run.warnings.map((message, i) => <div className="warning-line" key={i}>{message}</div>)}
+    <nav className="main-nav run-nav" aria-label="Run sections">
+      {tabs.map(({ id, name, icon: Icon, count }) => <a key={id} aria-current={tab === id ? 'page' : undefined} href={runHref(run.id, id)}>
+        <Icon size={16} />{name}{count !== undefined && <small>{count}</small>}
+      </a>)}
+    </nav>
+    {tab === 'files' ? <Files run={run} path={sub} /> :
+      tab === 'report' ? <DocumentView run={run} path={reportPath} /> :
+      sub ? <DocumentView run={run} path={'vulnerabilities/' + sub + '.md'} /> :
+      <Findings route={route} runs={[run]} scope={run} />}
+  </>
+}

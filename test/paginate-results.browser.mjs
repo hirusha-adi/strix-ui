@@ -61,7 +61,7 @@ test('findings, reports, coverage and comparison page newest records in groups o
 
   await open('findings')
   await page.locator('.findings-table tbody tr').first().waitFor()
-  assert.equal(await page.getByLabel('Sort findings').inputValue(), 'date')
+  assert.equal(await page.locator('.findings-mobile-sort .ui-select-trigger').getAttribute('data-value'), 'date')
   assert.equal(await page.locator('.findings-table tbody tr').count(), 15)
   assert.match(await page.locator('.findings-table tbody tr').first().innerText(), /Newer issue/)
   await page.getByRole('button', { name: 'Next page' }).click()

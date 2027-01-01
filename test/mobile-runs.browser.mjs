@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createApp } from '../server/index.mjs'
+import { chooseOption } from './select.mjs'
 
 const json = (route, value) => route.fulfill({
   status: 200, contentType: 'application/json', body: JSON.stringify(value),
@@ -101,7 +102,13 @@ test('phone and tablet keep run fields, queue controls, settings, API and naviga
   await page.getByRole('button', { name: 'Grid view' }).tap()
   assert.equal(await page.locator('.run-tile').count(), 1)
   await page.getByRole('button', { name: 'List view' }).tap()
-  await page.getByRole('combobox', { name: 'Sort runs' }).selectOption('target')
+  const sortRuns = page.getByRole('combobox', { name: 'Sort runs' })
+  await sortRuns.tap()
+  await page.getByRole('listbox').waitFor()
+  await noOverflow(320)
+  const targetOption = page.getByRole('option', { name: 'Target', exact: true })
+  await touchSize(targetOption, 'Sort option')
+  await targetOption.tap()
   await page.getByRole('button', { name: 'Reverse run sort' }).tap()
   assert.match(new URL(page.url()).hash, /sort=target/)
   assert.match(new URL(page.url()).hash, /order=asc/)
@@ -118,7 +125,7 @@ test('phone and tablet keep run fields, queue controls, settings, API and naviga
   await page.getByRole('button', { name: 'Move example.net to top' }).tap()
   assert.deepEqual(moved, [{ id: 'queued-two', destination: 0 }])
   await page.getByRole('textbox', { name: 'Targets' }).fill('example.com')
-  await page.getByText('strix -n --target example.com', { exact: true }).waitFor()
+  await page.getByText('strix --target example.com', { exact: true }).waitFor()
   await noOverflow(320)
 
   for (const width of [320, 360, 390, 568, 768, 1024]) {
@@ -130,8 +137,10 @@ test('phone and tablet keep run fields, queue controls, settings, API and naviga
     await visit('launch', 'New scans', width)
     await touchSize(page.getByRole('button', { name: 'Move example.net down' }), 'Queue move')
     await visit('settings', 'Settings', width)
-    await page.getByLabel('Maximum simultaneous runs').selectOption('2')
-    await page.getByText('Concurrency limit saved.').waitFor()
+    await chooseOption(page, 'Maximum simultaneous runs', '1 run')
+    await page.waitForFunction(() => document.querySelector('#launch-concurrency')?.getAttribute('data-value') === '1')
+    await chooseOption(page, 'Maximum simultaneous runs', '2 runs')
+    await page.waitForFunction(() => document.querySelector('#launch-concurrency')?.getAttribute('data-value') === '2')
     assert.equal(maxConcurrent, 2)
     await visit('api', 'Local API', width)
     await touchSize(page.getByRole('button', { name: 'Copy URL' }).first(), 'Copy URL')

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createApp } from '../server/index.mjs'
+import { chooseOption } from './select.mjs'
 
 test('browses results and picks up new files in an initially empty directory', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'strix-browser-'))
@@ -63,7 +64,7 @@ test('browses results and picks up new files in an initially empty directory', a
   await text('example.org').waitFor()
   await page.getByRole('button', { name: 'Star example #1' }).click()
   await page.getByRole('button', { name: 'Starred' }).click()
-  await page.getByLabel('Any date').selectOption('custom')
+  await chooseOption(page, 'Any date', 'Custom dates')
   await page.getByLabel('Runs from date').fill(new Date().toISOString().slice(0, 10))
   await page.getByPlaceholder('Search runs...').fill('example.org')
   await button('Grid view').click()
@@ -100,12 +101,21 @@ test('browses results and picks up new files in an initially empty directory', a
   await text('Last line').waitFor()
   await tab('Findings').click()
   await text('First finding').waitFor()
-  await page.getByLabel('All severities').selectOption('low')
+  const severitySelect = page.getByRole('combobox', { name: 'All severities' })
+  await severitySelect.click()
+  await page.keyboard.press('l')
+  await page.waitForFunction(() => document.querySelector('[role="option"][data-highlighted]')?.textContent?.trim() === 'Low')
+  await page.keyboard.press('Enter')
+  assert.equal(await severitySelect.getAttribute('data-value'), 'low')
+  await severitySelect.click()
+  await page.keyboard.press('Escape')
+  assert.equal(await severitySelect.getAttribute('aria-expanded'), 'false')
+  assert.equal(await severitySelect.evaluate(element => document.activeElement === element), true)
   assert.equal(await page.locator('.finding-link').count(), 1)
   await text('First finding').click()
   await text('Example description').waitFor()
   await text('Run findings').click()
-  assert.equal(await page.getByLabel('All severities').inputValue(), 'low')
+  assert.equal(await page.getByRole('combobox', { name: 'All severities' }).getAttribute('data-value'), 'low')
 
   await tab('Report').click()
   await text('An embedded summary').waitFor()
@@ -146,9 +156,14 @@ test('browses results and picks up new files in an initially empty directory', a
   await noOverflow()
   await button('Open navigation').click()
   await text('Settings').click()
-  await page.getByLabel('Refresh live logs').selectOption('5')
+  await chooseOption(page, 'Refresh live logs', 'Every 5s')
+  const wrapLogs = page.getByRole('checkbox', { name: 'Wrap log lines' })
+  assert.equal(await wrapLogs.isChecked(), true)
+  await wrapLogs.click()
+  assert.equal(await wrapLogs.isChecked(), false)
   await page.reload()
-  assert.equal(await page.getByLabel('Refresh live logs').inputValue(), '5')
+  assert.equal(await page.getByRole('combobox', { name: 'Refresh live logs' }).getAttribute('data-value'), '5')
+  assert.equal(await page.getByRole('checkbox', { name: 'Wrap log lines' }).isChecked(), false)
   await noOverflow()
   assert.deepEqual(errors, [])
 })

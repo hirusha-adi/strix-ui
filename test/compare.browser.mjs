@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createApp } from '../server/index.mjs'
+import { chooseOption } from './select.mjs'
 
 const target = 'https://example.org'
 const strong = (id, title, cwe, endpoint, method, extra = {}) => ({
@@ -66,9 +67,9 @@ test('filters findings, shows Strix revisions, and compares same-target scans co
   page.on('pageerror', error => errors.push(error.message))
   try {
     await page.goto(origin + '/#/findings')
-    await page.getByLabel('All CWEs').selectOption('CWE-79')
-    await page.getByLabel('All confidence levels').selectOption('high')
-    await page.getByLabel('All fix efforts').selectOption('medium')
+    await chooseOption(page, 'All CWEs', 'CWE-79')
+    await chooseOption(page, 'All confidence levels', 'High')
+    await chooseOption(page, 'All fix efforts', 'Medium')
     await page.getByLabel('Findings from date').fill('2027-01-02')
     await page.getByLabel('Findings to date').fill('2027-01-02')
     assert.equal(await page.locator('.findings-table tbody tr').count(), 1)

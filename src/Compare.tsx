@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { ArrowRight, ChevronLeft, ChevronRight, CircleHelp, GitCompareArrows } from 'lucide-react'
 import { runHref, target, type Finding, type Route, type Run } from './model'
 import { Empty, Severity, Stamp } from './shared'
+import { UiSelect } from './UiSelect'
 import './compare.css'
 
 type FindingRef = { run: Run; finding: Finding }
@@ -169,15 +170,13 @@ export function Compare({ run, runs, route }: { run: Run; runs: Run[]; route: Ro
     <div className="card compare-selector">
       <div><h2><GitCompareArrows size={18} />Compare scan results</h2>
         <p>Current scan: <strong>{target(run)}</strong> · <Stamp time={run.startTime} /></p></div>
-      <label>Earlier scan
-        <select className="form-control form-control-caret" value={baseline.id}
-          onChange={event => route.update({ with: event.target.value,
-            changedPage: '', addedPage: '', removedPage: '', uncertainPage: '' })}>
-          {candidates.map(other => <option key={other.id} value={other.id}>
-            {other.startTime ? new Date(other.startTime).toLocaleString() : other.id} · {other.id}
-          </option>)}
-        </select>
-      </label>
+      <div className="compare-baseline"><label htmlFor="compare-baseline">Earlier scan</label>
+        <UiSelect id="compare-baseline" ariaLabel="Earlier scan" value={baseline.id}
+          onValueChange={value => route.update({ with: value,
+            changedPage: '', addedPage: '', removedPage: '', uncertainPage: '' })}
+          options={candidates.map(other => ({ value: other.id,
+            label: `${other.startTime ? new Date(other.startTime).toLocaleString() : other.id} · ${other.id}` }))} />
+      </div>
     </div>
     <div className="compare-summary">
       <div className="card"><small>Newly observed</small><strong>{result.added.length}</strong></div>

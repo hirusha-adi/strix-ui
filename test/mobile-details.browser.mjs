@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createApp } from '../server/index.mjs'
+import { chooseOption } from './select.mjs'
 
 test('keeps run details, sorting, reports and coverage usable by touch at phone widths', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'strix-mobile-details-'))
@@ -73,7 +74,10 @@ test('keeps run details, sorting, reports and coverage usable by touch at phone 
   assert.ok(await page.locator('.findings-table tbody tr').first().locator('.finding-link').evaluate(
     element => element.getBoundingClientRect().width > 180))
   assert.ok(await page.locator('.findings-table tbody tr').first().locator('.date-col').isVisible())
-  await page.getByLabel('Sort findings').selectOption('date')
+  await chooseOption(page, 'Sort findings', 'Title')
+  await page.waitForURL(/sort=title/)
+  await chooseOption(page, 'Sort findings', 'Found date')
+  await page.waitForURL(/sort=date/)
   await page.getByRole('button', { name: 'Sort direction: descending' }).tap()
   assert.match(page.url(), /sort=date/)
   assert.match(page.url(), /order=asc/)

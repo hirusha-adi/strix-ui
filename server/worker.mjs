@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { readIndexJson } from './index-json.mjs'
 import { openFile } from './runs.mjs'
 import { readQueueStore, writeQueueStore } from './queue-db.mjs'
+import { cleanupViewer, prepareViewer, startViewer, steerViewer, viewerAvailable } from './strix-viewer.mjs'
 
 const script = fileURLToPath(import.meta.url)
 const now = () => new Date().toISOString()
@@ -259,6 +260,9 @@ async function closeProcessTree(root, closing) {
   const tree = await processTree(current)
   for (const process of tree.reverse()) {
     if (closing.has(process.pid)) continue
+    // SIGTERM cannot be handled by a stopped Strix process. This also lets
+    // completion cleanup recover a scan that finished just before a pause.
+    if (process.state === 'T') await signalKnownProcess(process, 'SIGCONT')
     if (await signalKnownProcess(process, 'SIGTERM')) {
       closing.set(process.pid, { ...process, sentAt: Date.now(), forced: false })
     }
@@ -512,7 +516,7 @@ async function kittyBinary(directory) {
   return resolveBinary('kitty', process.env.STRIX_UI_KITTY_BIN, dirname(directory))
 }
 async function commandForJob(directory, job) {
-  const words = parseBaseCommand(job.baseCommand || 'strix -n')
+  const words = parseBaseCommand(job.baseCommand || 'strix')
   const name = words.shift()
   const executable = await resolveBinary(name, name === 'strix' ? process.env.STRIX_UI_STRIX_BIN : null, dirname(directory))
   const hasPlaceholder = words.some(word => word.includes('{target}'))
@@ -521,7 +525,30 @@ async function commandForJob(directory, job) {
   else if (['--target', '-t'].includes(words.at(-1))) args = [...words, job.target]
   else if (words.at(-1) === '--target=') args = [...words.slice(0, -1), '--target=' + job.target]
   else args = [...words, '--target', job.target]
+  const instruction = launchInstruction(job)
+  if (instruction) args.push('--instruction', instruction)
   return { executable, args }
+}
+function interactiveStrix(job) {
+  const words = parseBaseCommand(job.baseCommand || 'strix')
+  return basename(words[0]) === 'strix' &&
+    !words.includes('-n') && !words.includes('--non-interactive')
+}
+const instructionPresets = {
+  one: 'Use only one agent at a time.',
+  two: 'Use a maximum of two agents at a time.',
+  three: 'Use a maximum of three agents at a time.',
+}
+function validatePrompt(value) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 16_384 || /[\x00\x7f]/.test(value)) {
+    throw failure('Instruction must be non-empty and at most 16384 characters.')
+  }
+  return value.trim()
+}
+function launchInstruction(job) {
+  const preset = instructionPresets[job.instructionPreset] || ''
+  const custom = job.customPrompt || ''
+  return [preset, custom].filter(Boolean).join('\n\n')
 }
 function validateTarget(value) {
   if (typeof value !== 'string') throw failure('Targets must be strings.')
@@ -547,13 +574,20 @@ async function applyCommand(directory, state, command) {
     if (basename(directory) !== 'strix_runs') throw failure('Launch requires a directory named strix_runs.', 422)
     if (!Array.isArray(command.targets) || command.targets.length < 1 || command.targets.length > 500) throw failure('Provide 1 to 500 targets.')
     const targets = command.targets.map(validateTarget)
-    const baseCommand = command.baseCommand === undefined ? 'strix -n' : command.baseCommand
+    const baseCommand = command.baseCommand === undefined ? 'strix' : command.baseCommand
     parseBaseCommand(baseCommand)
+    const instructionPreset = command.instructionPreset ?? ''
+    if (typeof instructionPreset !== 'string' ||
+        (instructionPreset && !Object.hasOwn(instructionPresets, instructionPreset))) {
+      throw failure('Instruction preset must be one, two, three, or empty.')
+    }
+    const customPrompt = command.customPrompt === undefined || command.customPrompt === '' ? '' : validatePrompt(command.customPrompt)
     await kittyBinary(directory)
-    await commandForJob(directory, { baseCommand, target: targets[0] })
+    await commandForJob(directory, { baseCommand, target: targets[0], instructionPreset, customPrompt })
     for (const target of targets) {
       state.jobs.push({
-        id: randomUUID(), target, baseCommand, status: 'queued', createdAt: now(),
+        id: randomUUID(), target, baseCommand, instructionPreset, customPrompt,
+        status: 'queued', createdAt: now(),
         startedAt: null, endedAt: null, runId: null, error: null, exitCode: null,
       })
     }
@@ -567,11 +601,83 @@ async function applyCommand(directory, state, command) {
     if (index < 0) throw failure('Queue job not found.', 404)
     if (state.jobs[index].status !== 'queued') throw failure('Only queued jobs can be removed.', 409)
     state.jobs.splice(index, 1)
+  } else if (type === 'pause' || type === 'resume') {
+    await setRunPaused(directory, state, command.runId, type === 'pause')
+  } else if (type === 'instruction') {
+    const job = state.jobs.find(item => item.runId === command.runId && item.status === 'running')
+    if (!job || !interactiveStrix(job)) throw failure('This run cannot accept live instructions.', 409)
+    const root = await activeControlledProcess(directory, job)
+    if (!root || root.state === 'T') throw failure('Resume the active scan before sending instructions.', 409)
+    const run = await inspectRun(directory, command.runId).catch(() => null)
+    if (!run?.active) throw failure('This scan has already ended.', 409)
+    await steerViewer(layout(directory).runtime, job.id, null, command.prompt)
   } else throw failure('Unknown queue command.')
   state.updatedAt = now()
   const p = layout(directory)
   await writeQueueStore(p.queue, state)
   return expose(state, process.pid, await scanSafety(directory, state))
+}
+async function activeControlledProcess(directory, job) {
+  const p = layout(directory)
+  const runtime = await readJSON(join(p.runtime, job.id + '.json'), null).catch(() => null)
+  if (!runtime?.strixPid || !runtime.strixStartedTick || runtime.endedAt) return null
+  const process = await processInfo(runtime.strixPid)
+  return process && process.startedTick === runtime.strixStartedTick &&
+    process.state !== 'Z' ? process : null
+}
+async function setRunPaused(directory, state, runId, paused) {
+  const job = state.jobs.find(item => item.runId === runId && item.status === 'running')
+  if (!job) throw failure('This run is not an active managed scan.', 409)
+  const root = await activeControlledProcess(directory, job)
+  if (!root) throw failure('Could not verify the active Strix process.', 409)
+  const run = await inspectRun(directory, runId).catch(() => null)
+  if (!run?.active) throw failure('This scan has already ended.', 409)
+  const tree = await processTree(root)
+  const order = paused ? tree : [...tree].reverse()
+  const signaled = []
+  try {
+    for (const process of order) {
+      if (await signalKnownProcess(process, paused ? 'SIGSTOP' : 'SIGCONT')) signaled.push(process)
+      else if (sameProcess(process, root)) throw failure('The Strix process exited during the control request.', 409)
+    }
+    let confirmed = false
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const current = await processInfo(root.pid)
+      if (!current || !sameProcess(root, current) || current.state === 'Z') {
+        throw failure('The Strix process exited during the control request.', 409)
+      }
+      if ((current.state === 'T') === paused) { confirmed = true; break }
+      await wait(50)
+    }
+    if (!confirmed) throw failure('Strix did not acknowledge the pause state.', 503)
+  } catch (error) {
+    for (const process of signaled.reverse()) {
+      await signalKnownProcess(process, paused ? 'SIGCONT' : 'SIGSTOP').catch(() => {})
+    }
+    throw error
+  }
+  job.paused = paused
+}
+export async function runControl(directory, runId) {
+  const p = await initialize(directory)
+  const job = p.state.jobs.find(item => item.runId === runId && item.status === 'running')
+  const root = job && await activeControlledProcess(directory, job)
+  const run = root && await inspectRun(directory, runId).catch(() => null)
+  const controllable = !!(root && run?.active)
+  const paused = controllable && root.state === 'T'
+  const instructionMode = job ? interactiveStrix(job) ? 'interactive' : 'headless' : 'unmanaged'
+  const canInstruct = controllable && !paused && instructionMode === 'interactive' &&
+    await viewerAvailable(p.runtime, job.id)
+  const viewerError = instructionMode === 'interactive' && !canInstruct ?
+    await readJSON(join(p.runtime, job.id + '.viewer-error.json'), null).catch(() => null) : null
+  return {
+    controllable,
+    canInstruct,
+    paused,
+    instructionMode,
+    instructionError: viewerError?.error || null,
+    status: job?.status || 'unmanaged',
+  }
 }
 async function drainCommands(directory, state) {
   const p = layout(directory)
@@ -607,7 +713,7 @@ async function claimRun(directory, job, existing) {
   }
   return null
 }
-async function runJob(directory, id) {
+async function runJob(directory, id, socketPath) {
   const p = await initialize(directory)
   const state = p.state
   const job = state.jobs.find(item => item.id === id)
@@ -616,16 +722,28 @@ async function runJob(directory, id) {
   const existing = new Set((await readdir(directory, { withFileTypes: true }))
     .filter(entry => entry.isDirectory()).map(entry => entry.name))
   const runtimePath = join(p.runtime, id + '.json')
+  const viewerErrorPath = join(p.runtime, id + '.viewer-error.json')
   let runId = null
   const child = spawn(executable, args, {
     cwd: dirname(directory), stdio: 'inherit', env: process.env,
   })
-  const began = { pid: process.pid, strixPid: child.pid, startedAt: now() }
+  let strixProcess = null
+  for (let attempt = 0; attempt < 20 && !strixProcess; attempt++) {
+    strixProcess = await processInfo(child.pid)
+    if (!strixProcess) await wait(50)
+  }
+  const began = {
+    pid: process.pid, strixPid: child.pid,
+    strixStartedTick: strixProcess?.startedTick || null,
+    startedAt: now(),
+  }
   await atomicJSON(runtimePath, began)
   let scanning = false
   let observing = false
   let completionTask = null
   let completionError = null
+  let viewerTask = null
+  let lastViewerAttempt = 0
   const findRun = async () => {
     if (runId || scanning) return
     scanning = true
@@ -659,6 +777,22 @@ async function runJob(directory, id) {
       await findRun()
       if (!runId) return
       const run = await inspectRun(directory, runId).catch(() => null)
+      if (socketPath && !viewerTask && run?.active &&
+          Date.now() - lastViewerAttempt >= 10_000 &&
+          (await processInfo(child.pid))?.state !== 'T') {
+        const socket = await lstat(socketPath).catch(() => null)
+        if (socket?.isSocket()) {
+          lastViewerAttempt = Date.now()
+          viewerTask = startViewer(socketPath, await kittyBinary(directory), p.runtime, id)
+            .then(async ready => { await rm(viewerErrorPath, { force: true }); return ready })
+            .catch(async error => {
+              await atomicJSON(viewerErrorPath, { error: error.message, at: now() }).catch(() => {})
+              lastViewerAttempt = Date.now()
+              viewerTask = null
+              return false
+            })
+        }
+      }
       if (run?.status === 'completed') {
         completionTask = closeCompletedChild().catch(error => { completionError = error })
       }
@@ -684,6 +818,9 @@ async function runJob(directory, id) {
     ...began, runId, recordedStatus, endedAt: now(),
     ...(completed ? { exitCode: 2, error: null } : outcome),
   })
+  if (viewerTask) await viewerTask
+  if (socketPath) await cleanupViewer(p.runtime, id).catch(() => {})
+  await rm(viewerErrorPath, { force: true })
   process.exitCode = completed || outcome.exitCode === 2 ? 0 : outcome.exitCode
 }
 async function reconcile(directory, state) {
@@ -709,17 +846,24 @@ async function reconcile(directory, state) {
       job.status = reported === 'completed' ? 'completed' :
         failed || ![0, 2].includes(runtime.exitCode) ? 'failed' : 'completed'
       job.error = runtime.error || (job.status === 'failed' ? 'Strix ended with status ' + (reported || runtime.exitCode) : null)
+      if (job.paused) job.paused = false
       changed = true
       continue
     }
     if ((runtime?.pid && alive(runtime.pid)) || (runtime?.strixPid && alive(runtime.strixPid))) {
       if (job.status !== 'running') { job.status = 'running'; changed = true }
+      if (runtime?.strixStartedTick) {
+        const root = await activeControlledProcess(directory, job)
+        const paused = root?.state === 'T'
+        if (job.paused !== paused) { job.paused = paused; changed = true }
+      }
       continue
     }
     if (job.status === 'running' || Date.now() - Date.parse(job.startedAt) > 15_000) {
       job.status = 'failed'
       job.endedAt = now()
       job.error = 'Kitty or the scan process stopped without recording completion.'
+      job.paused = false
       changed = true
     }
   }
@@ -775,12 +919,15 @@ async function launch(directory, state) {
     }
     const title = 'Strix - ' + job.target.slice(0, 85)
     try {
+      const viewer = interactiveStrix(job) ? await prepareViewer(layout(directory).runtime, job.id) : null
       const kitty = spawn(kittyBinaryPath, [
+        ...(viewer ? ['-o', 'allow_remote_control=socket-only', '--listen-on', 'unix:' + viewer.socketPath] : []),
         '--detach', '--directory', dirname(directory), '--title', title,
-        process.execPath, script, '--run-job', directory, job.id,
+        process.execPath, script, '--run-job', directory, job.id, ...(viewer ? [viewer.socketPath] : []),
       ], {
         cwd: dirname(directory), detached: true, stdio: 'ignore',
-        env: { ...process.env, STRIX_UI_STRIX_BIN: executable },
+        env: { ...process.env, STRIX_UI_STRIX_BIN: executable,
+          ...(viewer ? { BROWSER: viewer.browserPath } : {}) },
       })
       kitty.unref()
       kitty.once('error', async error => {
@@ -832,16 +979,20 @@ async function manage(directory) {
       // manager, so completed histories do not keep a Node process alive.
       if (!state.jobs.some(job => ['queued', 'starting', 'running'].includes(job.status)) &&
           !cleanup.closing && !cleanup.local) break
-      await wait(cleanup.closing ? 250 : blocked || cleanup.local ? 2500 : 450)
+      // Interactive controls travel through this inbox, so keep the manager
+      // responsive while one of its own scans is active.
+      await wait(cleanup.closing ? 250 :
+        state.jobs.some(job => ['starting', 'running'].includes(job.status)) ? 450 :
+        blocked || cleanup.local ? 2500 : 450)
     }
   } finally {
     if (await lockPid(p) === process.pid) await rm(p.lock, { recursive: true, force: true })
   }
 }
 if (process.argv[1] === script) {
-  const [, , mode, directory, id] = process.argv
+  const [, , mode, directory, id, socketPath] = process.argv
   const operation = mode === '--manager' ? manage(directory) :
-    mode === '--run-job' ? runJob(directory, id) : Promise.reject(failure('Unknown worker mode'))
+    mode === '--run-job' ? runJob(directory, id, socketPath) : Promise.reject(failure('Unknown worker mode'))
   operation.catch(error => {
     console.error(error)
     process.exitCode = 1

@@ -5,13 +5,17 @@ import {
 } from 'lucide-react'
 import Papa from 'papaparse'
 import { runHref } from './model'
+import { UiSelect } from './UiSelect'
 import './launch.css'
 
 export interface QueueJob {
   id: string
   target: string
   baseCommand?: string
+  instructionPreset?: '' | 'one' | 'two' | 'three'
+  customPrompt?: string
   status: 'queued' | 'starting' | 'running' | 'completed' | 'failed' | 'cancelled' | string
+  paused?: boolean
   createdAt: string
   startedAt: string | null
   endedAt: string | null
@@ -29,9 +33,18 @@ export interface QueueState {
 
 const active = new Set(['starting', 'running'])
 const done = new Set(['completed', 'failed', 'cancelled'])
-const defaultBaseCommand = 'strix -n'
-const baseCommandStorageKey = 'strix.baseCommand'
+const defaultBaseCommand = 'strix'
+// Keep custom commands, but do not carry the former headless default into new scans.
+const baseCommandStorageKey = 'strix.baseCommand.v2'
+const previousBaseCommandStorageKey = 'strix.baseCommand'
 const queuePageSize = 15
+type InstructionPreset = '' | 'one' | 'two' | 'three'
+const instructionLabels: Record<InstructionPreset, string> = {
+  '': 'No preset',
+  one: 'Use only one agent at a time',
+  two: 'Use a maximum of two agents at a time',
+  three: 'Use a maximum of three agents at a time',
+}
 
 function pageFor(page: number, total: number) {
   return Math.min(page, Math.max(1, Math.ceil(total / queuePageSize)))
@@ -70,7 +83,8 @@ function sameQueue(a: QueueState | null, b: QueueState) {
   return a.jobs.every((job, index) => {
     const next = b.jobs[index]
     return job.id === next.id && job.target === next.target && job.baseCommand === next.baseCommand &&
-      job.status === next.status && job.createdAt === next.createdAt &&
+      job.instructionPreset === next.instructionPreset && job.customPrompt === next.customPrompt &&
+      job.status === next.status && job.paused === next.paused && job.createdAt === next.createdAt &&
       job.startedAt === next.startedAt && job.endedAt === next.endedAt &&
       job.runId === next.runId && job.error === next.error && job.position === next.position
   })
@@ -173,16 +187,21 @@ function Job({ job, queuedIndex, totalQueued, onAction, busy }: {
   const busyHere = busy === job.id
   return <div className="launch-job" data-status={job.status}>
     <div className="launch-job-icon" aria-hidden>{queued ? String(queuedIndex + 1).padStart(2, '0') :
-      active.has(job.status) ? <LoaderCircle size={17} className="spin" /> :
+      job.paused ? <PauseCircle size={17} /> : active.has(job.status) ? <LoaderCircle size={17} className="spin" /> :
       job.status === 'completed' ? <Check size={17} /> : <X size={17} />}</div>
     <div className="launch-job-main">
       <strong title={job.target}>{job.target}</strong>
       <span>{queued ? 'Waiting in queue' : (job.startedAt ? `Started ${time(job.startedAt)}` : `Added ${time(job.createdAt)}`)}
         {job.endedAt && ` · Ended ${time(job.endedAt)}`}</span>
       {job.baseCommand && <code className="launch-job-command" title={job.baseCommand}>{job.baseCommand}</code>}
+      {(job.instructionPreset || job.customPrompt) && <span className="launch-job-instructions">
+        {job.instructionPreset ? instructionLabels[job.instructionPreset] : 'Custom instructions'}
+        {job.instructionPreset && job.customPrompt ? ' · Custom instructions' : ''}
+      </span>}
       {job.error && <span className="launch-job-error" role="alert">{job.error}</span>}
     </div>
-    <span className="launch-job-status" data-status={job.status}><i className="dot" />{label(job.status)}</span>
+    <span className="launch-job-status" data-status={job.paused ? 'paused' : job.status}><i className="dot" />
+      {job.paused ? 'Paused' : label(job.status)}</span>
     {queued ? <div className="launch-actions">
       <button type="button" className="action square" disabled={busyHere || queuedIndex === 0} title="Move to top"
         aria-label={`Move ${job.target} to top`} onClick={() => onAction(job, 'top')}><ArrowUpToLine size={15} /></button>
@@ -201,7 +220,14 @@ function Job({ job, queuedIndex, totalQueued, onAction, busy }: {
 export function Launch({ directory, onChange }: { directory: string, onChange: () => void }) {
   const { queue, setQueue, error, refresh, refreshing } = useQueue()
   const [input, setInput] = useState('')
-  const [baseCommand, setBaseCommand] = useState(() => localStorage.getItem(baseCommandStorageKey) ?? defaultBaseCommand)
+  const [baseCommand, setBaseCommand] = useState(() => {
+    const saved = localStorage.getItem(baseCommandStorageKey)
+    if (saved !== null) return saved
+    const previous = localStorage.getItem(previousBaseCommandStorageKey)
+    return previous && previous !== 'strix -n' ? previous : defaultBaseCommand
+  })
+  const [instructionPreset, setInstructionPreset] = useState<InstructionPreset>('')
+  const [customPrompt, setCustomPrompt] = useState('')
   const [importError, setImportError] = useState('')
   const [actionError, setActionError] = useState('')
   const [notice, setNotice] = useState('')
@@ -264,12 +290,15 @@ export function Launch({ directory, onChange }: { directory: string, onChange: (
     setNotice('')
     try {
       const response = await api<QueueState>('/api/jobs', {
-        method: 'POST', body: JSON.stringify({ targets, baseCommand: baseCommand.trim() }),
+        method: 'POST', body: JSON.stringify({ targets, baseCommand: baseCommand.trim(),
+          instructionPreset, customPrompt: customPrompt.trim() }),
       })
       const count = targets.length
       setQueue(response)
       setNotice(`${count} ${count === 1 ? 'target was' : 'targets were'} added to the queue.`)
       setInput('')
+      setInstructionPreset('')
+      setCustomPrompt('')
       onChange()
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : 'Could not queue these targets.')
@@ -314,6 +343,21 @@ export function Launch({ directory, onChange }: { directory: string, onChange: (
           <button type="button" className="action" onClick={() => file.current?.click()}><FileUp size={15} />Import list</button>
         </div>
       </div>
+      <div className="launch-instructions">
+        <div className="launch-section-heading">
+          <div><h2 id="launch-instructions-title">Instructions for Strix</h2>
+            <p>Applied to every target in this batch when its scan starts. You can use a preset, custom instructions, or both.</p></div>
+        </div>
+        <label htmlFor="launch-instruction-preset">Agent instruction preset</label>
+        <UiSelect id="launch-instruction-preset" ariaLabel="Agent instruction preset"
+          value={instructionPreset} onValueChange={value => setInstructionPreset(value as InstructionPreset)}
+          options={Object.entries(instructionLabels).map(([value, label]) => ({ value, label }))} />
+        <label htmlFor="launch-custom-prompt">Custom instructions</label>
+        <textarea id="launch-custom-prompt" className="form-control" value={customPrompt}
+          onChange={event => setCustomPrompt(event.target.value)} rows={4} maxLength={16_384}
+          placeholder="Optional instructions for this scan…" />
+        <p className="launch-instruction-hint">The preset asks Strix to limit agent use; it does not change queue concurrency. Leave both fields empty for Strix defaults.</p>
+      </div>
       <div className="launch-command">
         <label htmlFor="launch-base-command">Base command</label>
         <input id="launch-base-command" type="text" className="form-control" spellCheck={false}
@@ -322,6 +366,7 @@ export function Launch({ directory, onChange }: { directory: string, onChange: (
             localStorage.setItem(baseCommandStorageKey, event.target.value)
           }} />
         <p>Use a Strix command that writes results into the selected <code>strix_runs</code> folder. Put <code>{'{target}'}</code> where the target belongs. A command ending in <code>--target</code> receives the target there; otherwise <code>--target</code> is appended.</p>
+        <p>Use interactive <code>strix</code> to send more instructions while the scan runs. Headless <code>strix -n</code> accepts launch instructions only.</p>
         {!!baseCommand.trim() && !!targets.length && <div className="launch-command-preview">
           <span>Preview for the first target</span>
           <code>{previewCommand(baseCommand.trim(), targets[0])}</code>
@@ -418,14 +463,15 @@ export function QueueSettings() {
       <div><h2 id="launch-settings-title">Scan queue</h2><p>Queued scans wait until no Strix run is active in this directory.</p></div>
       <a href="#/launch" className="action">View queue <ChevronRight size={15} /></a>
     </div>
-    <label className="launch-settings-row" htmlFor="launch-concurrency">
-      <span><strong>Maximum simultaneous runs</strong><small>Saved ceiling. The active-scan safety check currently starts only one queued scan at a time.</small></span>
-      <select id="launch-concurrency" className="form-control form-control-caret" disabled={!queue || saving}
-        value={queue?.maxConcurrent ?? 1} onChange={event => void updateLimit(Number(event.target.value))}>
-        {Array.from({ length: 16 }, (_, n) => n + 1).map(n =>
-          <option key={n} value={n}>{n} {n === 1 ? 'run' : 'runs'}</option>)}
-      </select>
-    </label>
+    <div className="launch-settings-row">
+      <label htmlFor="launch-concurrency"><strong>Maximum simultaneous runs</strong><small>Saved ceiling. The active-scan safety check currently starts only one queued scan at a time.</small></label>
+      <UiSelect id="launch-concurrency" ariaLabel="Maximum simultaneous runs" disabled={!queue || saving}
+        value={String(queue?.maxConcurrent ?? 1)} onValueChange={value => void updateLimit(Number(value))}
+        options={Array.from({ length: 16 }, (_, index) => {
+          const number = index + 1
+          return { value: String(number), label: `${number} ${number === 1 ? 'run' : 'runs'}` }
+        })} />
+    </div>
     <div className="launch-settings-row"><span><strong>Queue worker</strong>
       <small>{queue?.worker.running ? `Running as process ${queue.worker.pid}` : 'Offline'}</small></span>
       <span>{running} active · {waiting} waiting</span>

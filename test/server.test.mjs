@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
-import { appendFile, mkdir, mkdtemp, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { spawn } from 'node:child_process'
+import { appendFile, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { get as httpGet } from 'node:http'
+import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createServer } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { once } from 'node:events'
+import { fileURLToPath } from 'node:url'
 import { createApp } from '../server/index.mjs'
 import { listRuns } from '../server/runs.mjs'
 
@@ -31,6 +35,67 @@ async function setup(t) {
   const get = (url, options) => fetch(`http://127.0.0.1:${app.address().port}${url}`, options)
   return { directory, run, assets, get, restart }
 }
+
+test('the CLI listens on every IPv4 interface by default and accepts the addressed LAN host', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'strix-ui-bind-'))
+  const directory = join(root, 'strix_runs')
+  await mkdir(directory)
+  const reservation = createServer()
+  reservation.listen(0, '127.0.0.1')
+  await once(reservation, 'listening')
+  const port = reservation.address().port
+  await new Promise(resolve => reservation.close(resolve))
+  const command = fileURLToPath(new URL('../server/index.mjs', import.meta.url))
+  const child = spawn(process.execPath, [command, directory, '--port', String(port)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit')
+      child.kill('SIGTERM')
+      await exited
+    }
+    await rm(root, { recursive: true, force: true })
+  })
+  let output = ''
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Server did not start: ' + output)), 8000)
+    child.stdout.on('data', chunk => {
+      output += chunk
+      if (output.includes(`Listening 0.0.0.0:${port}`)) {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
+    child.stderr.on('data', chunk => { output += chunk })
+    child.once('exit', code => {
+      clearTimeout(timer)
+      reject(new Error('Server exited with ' + code + ': ' + output))
+    })
+  })
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/runs`)).status, 200)
+  const addresses = Object.values(networkInterfaces()).flat()
+  const lan = addresses.find(address => address?.family === 'IPv4' && !address.internal)?.address
+  if (!lan && process.platform === 'linux') {
+    const expected = `00000000:${port.toString(16).toUpperCase().padStart(4, '0')}`
+    const sockets = (await readFile('/proc/net/tcp', 'utf8')).split('\n')
+    assert.ok(sockets.some(line => line.includes(expected) && /\s0A\s/.test(line)))
+  }
+  if (lan) {
+    const url = `http://${lan}:${port}/api/runs`
+    const withHeaders = headers => new Promise((resolve, reject) => {
+      const request = httpGet(url, { headers }, response => {
+        response.resume()
+        response.once('end', () => resolve(response.statusCode))
+      })
+      request.once('error', reject)
+    })
+    assert.equal((await fetch(url)).status, 200)
+    assert.equal(await withHeaders({ Host: `unrelated.example:${port}` }), 403)
+    assert.equal(await withHeaders({ Host: `127.0.0.1:${port}` }), 403)
+    assert.equal(await withHeaders({ 'Sec-Fetch-Site': 'cross-site' }), 403)
+  }
+})
 
 test('lists run summaries and picks up new results without a restart', async t => {
   const { directory, run, get } = await setup(t)

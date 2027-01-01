@@ -1,6 +1,6 @@
 # Scan lifecycle and Strix integration
 
-Strix UI works with the local Strix CLI and its files. It does not import a Strix SDK or upload scan files itself; any network use by Strix follows the CLI's own configuration. The browser talks to this project's loopback server. The server reads Strix output under the selected runs directory; a separate queue manager starts new CLI processes when it is safe to do so.
+Strix UI works with the local Strix CLI and its files. It does not import a Strix SDK or upload scan files itself; any network use by Strix follows the CLI's own configuration. The browser connects to this project's HTTP server, which listens on all IPv4 interfaces by default. The server reads Strix output under the selected runs directory; a separate queue manager starts new CLI processes when it is safe to do so.
 
 ## Directory contract
 
@@ -19,13 +19,19 @@ Each run folder is discovered from the filesystem. `run.json` supplies status, t
 ## From a target to a new run
 
 1. **New scan** accepts one target per line or imports a text/CSV list. `POST /api/jobs` uses the same queue. A submission creates one job per target, preserving their order. A request can contain 1–500 targets.
-2. The submitted base command is saved with each job. The default is `strix -n`, Strix's non-interactive CLI mode. The web form remembers the last entered base command in that browser.
+2. The submitted base command and optional instructions are saved with each job. The default command is interactive `strix`, which starts a scan automatically when given a target and permits later instructions. The web form remembers the last entered base command in that browser. An instruction preset can ask Strix to use at most one, two, or three agents at a time; the default is no preset. Custom instructions may be added with or without a preset.
 3. The manager verifies Kitty and the command executable before accepting a batch. It resolves `strix` from `PATH` or `~/.strix/bin/strix`; `STRIX_UI_STRIX_BIN` and `STRIX_UI_KITTY_BIN` can point to other executables.
-4. When the queue is clear to advance, the manager opens a detached Kitty window titled `Strix - <target>`. Kitty runs a small Node job runner, which starts the configured command from the parent of `strix_runs` with terminal output attached to that window.
+4. When the queue is clear to advance, the manager opens a detached Kitty window titled `Strix - <target>`. Kitty runs a small Node job runner, which starts the configured command from the parent of `strix_runs` with terminal output attached to that window. For the default interactive command, Kitty also gets a private remote-control socket so the dashboard can open Strix's local viewer.
 5. The runner watches for a **new** run folder whose `run.json` target matches the queued target. Once found, its folder name becomes the job's `runId`, allowing **Open run** and `GET /api/jobs/{jobId}` to link queue progress to Strix's recorded progress.
 6. The UI reads the new files on its normal refresh cycle. Live Logs reads Strix's `strix.log`; Activity and other tabs read the run's other artifacts.
 
-The base command is parsed into executable arguments and launched directly, without a shell. Quoting and escaping arguments are supported, but unquoted and unescaped shell syntax such as pipes, redirection, `&&`, `$`, and backticks is rejected. Put `{target}` in an argument to replace it with each queued target. Otherwise the target is appended after a trailing `--target` or `-t`, or the launcher adds `--target <target>`. For unattended queueing, use a command that can finish without interactive input and writes to the selected `strix_runs` folder. See `parseBaseCommand` and `commandForJob` in `server/worker.mjs` for the exact rules.
+The base command is parsed into executable arguments and launched directly, without a shell. Quoting and escaping arguments are supported, but unquoted and unescaped shell syntax such as pipes, redirection, `&&`, `$`, and backticks is rejected. Put `{target}` in an argument to replace it with each queued target. Otherwise the target is appended after a trailing `--target` or `-t`, or the launcher adds `--target <target>`. Selected and custom instructions are combined and passed as one `--instruction` argument. For unattended queueing, use a command that can finish without interactive input and writes to the selected `strix_runs` folder. See `parseBaseCommand` and `commandForJob` in `server/worker.mjs` for the exact rules.
+
+## Live instructions and scan controls
+
+Open a running scan to send another instruction or pause and resume it. The default interactive `strix` command auto-starts its target scan. The runner opens Strix's local viewer through Kitty and captures its authenticated loopback address in private per-job state. Sending a new instruction uses that viewer's steering endpoint, and the dashboard reports success only after Strix confirms delivery to the coordinator. Existing runs launched outside this dashboard have no verified connection for these controls. A custom `strix -n` command is headless: launch instructions still work, but it cannot accept new instructions while running.
+
+Pause and resume signal the verified Strix process and its descendants with `SIGSTOP` and `SIGCONT`. The queue keeps a paused scan active and will not hand off its next target until that scan completes. This freezes the Strix coordinator; external processes or network requests already started by Strix may finish while it is paused. The UI reads the actual process state after a restart, so a paused managed scan can be resumed later.
 
 ## Why the queue waits
 
@@ -57,7 +63,8 @@ For `/home/user/project/strix_runs`, the layout is:
 ├── strix_runs/                 # Strix's run folders and scan artifacts
 ├── .strix-ui-queue.sqlite      # Queue jobs, their order, and maxConcurrent
 └── .strix-ui/                  # Private worker lock, command inbox, replies,
-                               # per-job runtime records, and run claims
+                               # per-job runtime records, viewer addresses,
+                               # and run claims
 ```
 
 The SQLite database is separate from the scans and is created with owner-only permissions. The manager is the queue writer; the server exchanges commands with it through private inbox/reply files and reads the stored state for API responses. On first use, an older `strix_runs/.strix-ui/queue.json` queue is imported into the SQLite database. Existing scan folders remain Strix's files.
@@ -77,6 +84,8 @@ The **job status** answers what happened to this queue entry; the **run status**
 | `running` | The job runner or Strix process is alive. |
 | `completed` | The runner finished and Strix recorded Completed, or the CLI exited with an accepted success code. |
 | `failed` | Launch failed, Strix recorded a failure, or the process vanished without a recorded completion. The job includes an `error` when available. |
+
+An active `running` job also has a `paused` flag when its verified Strix process is stopped. Its run's `run.json` may still say Running; the flag comes from the live process state.
 
 Strix's non-interactive CLI can return exit code `2` when it finds vulnerabilities; the queue does not treat that code alone as a scan failure. For the clearest result, inspect the linked run's recorded status and report. A job may not acquire a `runId` if Strix never creates a new folder with matching target metadata.
 

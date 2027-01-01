@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { chromium } from 'playwright'
 import { createApp } from '../server/index.mjs'
+import { chooseOption } from './select.mjs'
 
 test('browses agent history and follows related notes, tasks and findings', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'strix-agent-browser-'))
@@ -75,7 +76,7 @@ test('browses agent history and follows related notes, tasks and findings', asyn
   await text('Summarize notes.').waitFor()
   await text('Review complete').click()
   await page.locator('.agent-body pre').getByText('Review complete').waitFor()
-  await page.getByLabel('All events').selectOption('function_call_output')
+  await chooseOption(page, 'All events', 'Tool results')
   await text('1 event').waitFor()
   await page.getByPlaceholder('Search timeline...').fill('matching')
   await text('Tool result').click()

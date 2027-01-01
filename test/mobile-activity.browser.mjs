@@ -90,6 +90,7 @@ test('activity, full logs, and file previews remain usable on touch phones', asy
   assert.equal(await page.locator('.fx-table tbody tr').count(), 15)
   await page.getByText('item-104', { exact: true }).waitFor()
   await page.getByLabel('Filter rows').fill('item-104')
+  await page.waitForFunction(() => document.querySelectorAll('.fx-table tbody tr').length === 1)
   assert.equal(await page.locator('.fx-table tbody tr').count(), 1)
   await page.getByRole('button', { name: /Browse files/ }).tap()
   await page.getByLabel('Filter files').fill('agents.db')

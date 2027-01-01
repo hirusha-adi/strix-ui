@@ -3,6 +3,7 @@ import { Folder, Radio, Terminal } from 'lucide-react'
 import { target, type Index } from './model'
 import { CopyButton } from './shared'
 import { QueueSettings } from './Launch'
+import { UiSelect } from './UiSelect'
 
 export function Preferences({ directory, interval, setInterval }: {
   directory: string; interval: number; setInterval: (seconds: number) => void
@@ -17,23 +18,21 @@ export function Preferences({ directory, interval, setInterval }: {
     </section>
     <section className="card">
       <h2><Radio size={17} />Updates</h2>
-      <label>Refresh runs
-        <select className="form-control form-control-caret" value={interval} onChange={e => {
-          localStorage.setItem('refresh', e.target.value)
-          setInterval(Number(e.target.value))
-        }}>
-          <option value="0">Off</option>
-          {[5,15,30,60].map(n => <option key={n} value={n}>Every {n}s</option>)}
-        </select>
-      </label>
-      <label>Refresh live logs
-        <select className="form-control form-control-caret" value={logs} onChange={e => {
-          localStorage.setItem('logInterval', e.target.value)
-          setLogs(e.target.value)
-        }}>
-          {[1,2,5,10].map(n => <option key={n} value={n}>Every {n}s</option>)}
-        </select>
-      </label>
+      <div className="preference-row"><label htmlFor="refresh-runs">Refresh runs</label>
+        <UiSelect id="refresh-runs" ariaLabel="Refresh runs" value={String(interval)}
+          onValueChange={value => {
+            localStorage.setItem('refresh', value)
+            setInterval(Number(value))
+          }} options={[{ value: '0', label: 'Off' },
+            ...[5, 15, 30, 60].map(n => ({ value: String(n), label: `Every ${n}s` }))]} />
+      </div>
+      <div className="preference-row"><label htmlFor="refresh-logs">Refresh live logs</label>
+        <UiSelect id="refresh-logs" ariaLabel="Refresh live logs" value={logs}
+          onValueChange={value => {
+            localStorage.setItem('logInterval', value)
+            setLogs(value)
+          }} options={[1, 2, 5, 10].map(n => ({ value: String(n), label: `Every ${n}s` }))} />
+      </div>
     </section>
     <QueueSettings />
     <section className="card">
@@ -60,9 +59,13 @@ export function ApiGuide({ data }: { data: Index }) {
     ['GET', base + '/log', 'Log output', 'Returns up to 64 KiB. Pass nextOffset as offset and reuse fileId to read later output. Replace your text when reset is true.'],
     ['GET', base + '/log/search', 'Search full log', 'Search every recorded line. Filter with q, level, from, and to; page with offset and limit. Reuse fileId to detect log replacement.'],
     ['GET', base + '/agents', 'Agent timeline', 'Page through agent messages and tool events. Filter with agent, q, type, and order; page with offset and limit. Request event and start to read a long message.'],
+    ['GET', base + '/control', 'Scan controls', 'Shows whether this dashboard can pause, resume, or send instructions to the active run.'],
+    ['POST', base + '/instructions', 'Send instruction', 'Send a new prompt to a managed interactive Strix session.', '{"prompt":"Focus on the login flow."}'],
+    ['POST', base + '/pause', 'Pause scan', 'Pause the verified Strix process tree for a managed active run.'],
+    ['POST', base + '/resume', 'Resume scan', 'Resume a paused managed run.'],
     ['GET', '/api/queue', 'Queue', 'Current jobs, worker status, saved concurrency ceiling, and safety.activeRuns holding queued launches.'],
     ['GET', '/api/jobs', 'Jobs', 'All queued, active, and finished jobs.'],
-    ['POST', '/api/jobs', 'Add targets', 'Adds each target with an optional baseCommand. Use {target} in the command, end with --target, or let the app append --target.', '{"targets":["example.com","./my-app"],"baseCommand":"strix -n --scan-mode quick"}'],
+    ['POST', '/api/jobs', 'Add targets', 'Adds each target with optional baseCommand, agent instruction preset, and custom prompt. Use {target} in the command, end with --target, or let the app append --target.', '{"targets":["example.com","./my-app"],"baseCommand":"strix","instructionPreset":"two","customPrompt":"Focus on login."}'],
     ['GET', '/api/jobs/{jobId}', 'Job progress', 'Returns queue state for one job and the associated Strix run progress when available.'],
     ['PATCH', '/api/jobs/{jobId}', 'Move queued job', 'Move a queued job to the front with toIndex 0.', '{"toIndex":0}'],
     ['DELETE', '/api/jobs/{jobId}', 'Remove queued job', 'Removes a job that has not started.'],
@@ -71,12 +74,11 @@ export function ApiGuide({ data }: { data: Index }) {
   ]
   return <div className="preferences guide">
     <h1>Local API</h1>
-    <p>JSON endpoints on <code>{location.origin}</code>. Local requests need no authentication.</p>
-    {selected && <label>Example run
-      <select className="form-control form-control-caret" value={selected.id} onChange={e => setId(e.target.value)}>
-        {data.runs.map(run => <option value={run.id} key={run.id}>{target(run)} · {run.id}</option>)}
-      </select>
-    </label>}
+    <p>JSON endpoints on <code>{location.origin}</code>. Anyone who can reach this server can use them; no authentication is required.</p>
+    {selected && <div className="guide-run-selector"><label htmlFor="example-run">Example run</label>
+      <UiSelect id="example-run" ariaLabel="Example run" value={selected.id} onValueChange={setId}
+        options={data.runs.map(run => ({ value: run.id, label: `${target(run)} · ${run.id}` }))} />
+    </div>}
     {endpoints.map(([method, path, name, description, body]) =>
       <section className="card" key={method + path}>
         <h2>{name}</h2>

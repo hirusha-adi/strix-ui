@@ -30,9 +30,9 @@
 .log-footer button { color: var(--text); margin-right: 12px; }
 .log-history { flex: 1; min-height: 0; overflow: auto; background: var(--bg); }
 .log-search-controls { display: grid; grid-template-columns: minmax(180px, 2fr) minmax(120px, .7fr) minmax(170px, 1fr) minmax(170px, 1fr) auto; align-items: end; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); background: var(--panel); }
-.log-search-controls label { display: grid; gap: 5px; min-width: 0; color: var(--muted); font-size: 11px; }
-.log-search-controls input, .log-search-controls select { min-width: 0; height: 36px; color: var(--text); background: #111; border: 1px solid var(--border); font-size: 12px; }
-.log-search-controls input:focus, .log-search-controls select:focus { color: var(--text); background: #111; border-color: #888; box-shadow: none; }
+.log-search-controls label, .log-search-control { display: grid; gap: 5px; min-width: 0; color: var(--muted); font-size: 11px; }
+.log-search-controls input, .log-search-controls .ui-select-trigger { min-width: 0; height: 36px; color: var(--text); background: #111; border: 1px solid var(--border); font-size: 12px; }
+.log-search-controls input:focus, .log-search-controls .ui-select-trigger:focus-visible { color: var(--text); background: #111; border-color: #888; box-shadow: none; }
 .log-search-query { position: relative; }
 .log-search-query svg { position: absolute; left: 10px; bottom: 10px; color: var(--muted); }
 .log-search-query input { padding-left: 33px; }
@@ -76,7 +76,7 @@
 }
 @media (max-width: 540px) {
   .log-search-controls { grid-template-columns: minmax(0, 1fr); }
-  .log-search-controls input, .log-search-controls select { width: 100%; min-height: 44px; }
+  .log-search-controls input, .log-search-controls .ui-select-trigger { width: 100%; min-height: 44px; }
   .log-search-query svg { bottom: 14px; }
   .log-search-submit { min-height: 44px; }
 }

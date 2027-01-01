@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright'
 import { createApp } from '../server/index.mjs'
+import { chooseOption } from './select.mjs'
 
 test('searches old log lines, filters results, and pages through matches', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'strix-log-browser-'))
@@ -49,7 +50,7 @@ test('searches old log lines, filters results, and pages through matches', async
   assert.equal(await page.locator('.log-hit').count(), 15)
   await page.getByRole('button', { name: 'Previous' }).click()
   await page.getByText('15 matches on page 1').waitFor()
-  await page.getByLabel('Level').selectOption('ERROR')
+  await chooseOption(page, 'Level', 'ERROR')
   await page.getByRole('button', { name: 'Search log' }).click()
   await page.getByText('1 match on page 1').waitFor()
   assert.equal(await page.locator('.log-hit').count(), 1)

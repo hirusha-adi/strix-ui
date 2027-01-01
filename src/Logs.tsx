@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormE
 import { ArrowDownToLine, ArrowUpRight, ChevronLeft, ChevronRight, Download, Pause, Play, Search, Terminal, WrapText } from 'lucide-react'
 import { fileUrl, formatSize, hasFile, runHref, type Run } from './model'
 import { Loading, SearchBox } from './shared'
+import { UiSelect } from './UiSelect'
 import './logs.css'
 
 interface LogChunk {
@@ -195,13 +196,12 @@ function HistorySearch({ run }: { run: Run }) {
         <input className="form-control" type="search" aria-label="Search entire log" placeholder="Search entire log…"
           maxLength={256} value={query} onChange={event => setQuery(event.target.value)} />
       </label>
-      <label>Level
-        <select className="form-select" value={level} onChange={event => setLevel(event.target.value)}>
-          <option value="">All levels</option>
-          {['TRACE', 'DEBUG', 'INFO', 'SUCCESS', 'WARN', 'WARNING', 'ERROR', 'CRITICAL'].map(value =>
-            <option value={value} key={value}>{value}</option>)}
-        </select>
-      </label>
+      <div className="log-search-control"><label htmlFor="log-search-level">Level</label>
+        <UiSelect id="log-search-level" ariaLabel="Level" value={level} onValueChange={setLevel}
+          options={[{ value: '', label: 'All levels' },
+            ...['TRACE', 'DEBUG', 'INFO', 'SUCCESS', 'WARN', 'WARNING', 'ERROR', 'CRITICAL']
+              .map(value => ({ value, label: value }))]} />
+      </div>
       <label>From
         <input className="form-control" type="datetime-local" value={from}
           onChange={event => setFrom(event.target.value)} />

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
-  Activity as ActivityIcon, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChartNoAxesCombined, ChevronRight, Download, FileText, FolderOpen, GitCompareArrows, Globe, ShieldAlert, Terminal, TriangleAlert,
+  Activity as ActivityIcon, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChartNoAxesCombined, ChevronRight, Download, FileText, FolderOpen, GitCompareArrows, Globe, LoaderCircle, PauseCircle, Play, Send, ShieldAlert, Terminal, TriangleAlert,
 } from 'lucide-react'
 import {
   duration, fileUrl, formatSize, hasFile, runHref, severities, target, titleCase,
@@ -151,6 +151,105 @@ export function Reports({ runs, route }: ListProps) {
   </>
 }
 
+interface ScanControlState {
+  controllable: boolean
+  canInstruct: boolean
+  paused: boolean
+  status: string
+  instructionMode?: 'interactive' | 'headless' | 'unmanaged'
+  instructionError?: string | null
+}
+
+function ScanControls({ run }: { run: Run }) {
+  const [control, setControl] = useState<ScanControlState | null>(null)
+  const [prompt, setPrompt] = useState('')
+  const [busy, setBusy] = useState<'instruction' | 'pause' | 'resume' | ''>('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const controlRevision = useRef(0)
+  const readControl = useCallback(async () => {
+    const revision = ++controlRevision.current
+    try {
+      const response = await fetch('/api/runs/' + encodeURIComponent(run.id) + '/control', { cache: 'no-store' })
+      if (!response.ok) throw new Error('Could not read scan controls.')
+      const next = await response.json() as ScanControlState
+      if (revision === controlRevision.current) setControl(next)
+    } catch { if (revision === controlRevision.current) setControl(null) }
+  }, [run.id])
+  useEffect(() => {
+    if (run.status !== 'running' && run.status !== 'paused') {
+      setControl(null)
+      return
+    }
+    void readControl()
+    const timer = window.setInterval(() => { if (!document.hidden) void readControl() }, 3000)
+    return () => window.clearInterval(timer)
+  }, [readControl, run.status])
+
+  async function command(action: 'instruction' | 'pause' | 'resume', event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault()
+    const instruction = prompt.trim()
+    if (busy || action === 'instruction' && !instruction) return
+    setBusy(action)
+    setError('')
+    setNotice('')
+    try {
+      const response = await fetch('/api/runs/' + encodeURIComponent(run.id) + '/' +
+        (action === 'instruction' ? 'instructions' : action), {
+        method: 'POST',
+        headers: action === 'instruction' ? { 'Content-Type': 'application/json' } : undefined,
+        body: action === 'instruction' ? JSON.stringify({ prompt: instruction }) : undefined,
+      })
+      const body = await response.json().catch(() => ({})) as { error?: string }
+      if (!response.ok) throw new Error(body.error || `Could not ${action} the scan.`)
+      if (action === 'instruction') setPrompt('')
+      setNotice(action === 'instruction' ? 'Instruction sent to Strix.' :
+        action === 'pause' ? 'Scan paused.' : 'Scan resumed.')
+      await readControl()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update the scan.')
+      await readControl()
+    } finally { setBusy('') }
+  }
+
+  if (!control?.controllable && !control?.canInstruct)
+    return error ? <p className="scan-controls-error" role="alert">{error}</p> : null
+  return <section className="card scan-controls" aria-label="Scan controls">
+    <div className="scan-controls-heading">
+      <div><h2>Control scan</h2><p>{control.canInstruct && control.controllable ?
+        'Send a new instruction to this Strix session or pause its work.' :
+        control.canInstruct ? 'Send a new instruction to this Strix session.' :
+          'Pause or resume this Strix session.'}</p></div>
+      {control.controllable && <button type="button" className="action" disabled={!!busy}
+        onClick={() => void command(control.paused ? 'resume' : 'pause')}>
+        {busy === 'pause' || busy === 'resume' ? <LoaderCircle size={15} className="spin" /> :
+          control.paused ? <Play size={15} /> : <PauseCircle size={15} />}
+        {control.paused ? 'Resume scan' : 'Pause scan'}
+      </button>}
+    </div>
+    {control.paused && <p className="scan-controls-paused" role="status">This scan is paused. Resume it to continue.</p>}
+    {!control.canInstruct && <p className={control.instructionError && !control.paused ?
+      'scan-controls-error' : 'scan-controls-hint'} role={control.instructionError && !control.paused ? 'alert' : 'status'}>{
+      control.instructionMode === 'headless' ?
+        'This headless scan cannot receive new instructions while running.' :
+        control.paused ? 'Resume the scan to send a new instruction.' :
+          control.instructionError || 'Waiting for the live instruction connection…'
+    }</p>}
+    {control.canInstruct && <form className="scan-instruction-form" onSubmit={event => void command('instruction', event)}>
+      <label htmlFor="scan-instruction">New instruction</label>
+      <textarea id="scan-instruction" className="form-control" value={prompt} rows={3}
+        onChange={event => setPrompt(event.target.value)} maxLength={4_000}
+        placeholder="Tell Strix what to do next…" />
+      <button type="submit" className="action" disabled={!prompt.trim() || !!busy}>
+        {busy === 'instruction' ? <LoaderCircle size={15} className="spin" /> : <Send size={15} />}
+        {busy === 'instruction' ? 'Sending…' : 'Send instruction'}
+      </button>
+    </form>}
+    {error && <p className="scan-controls-error" role="alert">{error}</p>}
+    {notice && <p className="scan-controls-notice" role="status">{notice}</p>}
+  </section>
+}
+
 export function RunDetail({ run, runs = [run], route, refresh }: {
   run: Run; runs?: Run[]; route: Route; refresh: ReactNode
 }) {
@@ -219,6 +318,7 @@ export function RunDetail({ run, runs = [run], route, refresh }: {
     <div className="run-meta">
       <code>{run.id}</code><span>{titleCase(run.mode)} scan</span><Stamp time={run.startTime} /><span>{duration(run)}</span>
     </div>
+    <ScanControls run={run} />
     {run.warnings.map((message, i) => <div className="warning-line" key={i}>{message}</div>)}
     <nav className="main-nav run-nav" aria-label="Run sections" ref={navRef}>
       {tabs.map(({ id, name, icon: Icon, count }) => <a key={id} aria-current={tab === id ? 'page' : undefined} href={tabHref(id)}>

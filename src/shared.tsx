@@ -2,10 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
-  ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, ChevronLeft, ChevronRight,
+  ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronLeft, ChevronRight,
   CircleCheck, CircleX, Copy, FileQuestion, Globe, LoaderCircle, Search, X,
 } from 'lucide-react'
 import { dateParts, distribution, runHref, target, titleCase, type Finding, type Route, type Run } from './model'
+import { UiSelect } from './UiSelect'
 
 export function Markdown({ children }: { children: string }) {
   return <div className="prose">
@@ -110,13 +111,9 @@ export function SearchBox({ placeholder, value, onChange }: {
 export function Filter({ label, icon, options, value, onChange }: {
   label: string; icon?: ReactNode; options: [string, string][]; value: string; onChange: (value: string) => void
 }) {
-  return <label className={'filter action' + (value ? ' has-value' : '')}>
-    {icon}<span>{options.find(([id]) => id === value)?.[1] || label}</span><ChevronDown size={15} />
-    <select aria-label={label} value={value} onChange={e => onChange(e.target.value)}>
-      <option value="">{label}</option>
-      {options.map(([id, name]) => <option value={id} key={id}>{name}</option>)}
-    </select>
-  </label>
+  return <UiSelect variant="filter" ariaLabel={label} prefix={icon}
+    value={value} onValueChange={onChange}
+    options={[{ value: '', label }, ...options.map(([id, name]) => ({ value: id, label: name }))]} />
 }
 
 export function SortHead({ name, route, children, defaultKey = '', className }: {

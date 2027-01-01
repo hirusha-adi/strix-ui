@@ -106,10 +106,14 @@ test('HTTP launch API keeps draining the queue after the server closes', async t
   }))
   assert.equal((await api('/api/settings', 'PATCH', { maxConcurrent: 2 })).body.maxConcurrent, 2)
   const baseCommand = 'strix -n --scan-mode quick --target={target}'
-  const added = await api('/api/jobs', 'POST', { targets: ['first.test', 'second.test'], baseCommand })
+  const added = await api('/api/jobs', 'POST', {
+    targets: ['first.test', 'second.test'], baseCommand,
+    instructionPreset: 'three', customPrompt: 'Focus on login.',
+  })
   assert.equal(added.status, 201)
   assert.equal(added.body.jobs.length, 2)
   assert.ok(added.body.jobs.every(job => job.baseCommand === baseCommand))
+  assert.ok(added.body.jobs.every(job => job.instructionPreset === 'three' && job.customPrompt === 'Focus on login.'))
   const database = new DatabaseSync(join(parent, '.strix-ui-queue.sqlite'), { readOnly: true })
   assert.equal(database.prepare('PRAGMA quick_check').get().quick_check, 'ok')
   assert.equal(database.prepare('SELECT count(*) AS count FROM jobs').get().count, 2)
@@ -120,6 +124,12 @@ test('HTTP launch API keeps draining the queue after the server closes', async t
   assert.ok(blocked.body.jobs.every(job => job.status === 'queued'))
   assert.equal(blocked.body.safety.blocked, true)
   assert.ok(blocked.body.safety.activeRuns.some(run => run.id === 'external-running'))
+  assert.deepEqual((await api('/api/runs/external-running/control')).body, {
+    controllable: false, canInstruct: false, paused: false,
+    instructionMode: 'unmanaged', instructionError: null, status: 'unmanaged',
+  })
+  assert.equal((await api('/api/runs/external-running/pause', 'POST')).status, 409)
+  assert.equal((await api('/api/runs/external-running/instructions', 'POST', { prompt: 'Focus on auth.' })).status, 409)
   assert.equal((await api('/api/settings')).body.safety.blocked, true)
   await assert.rejects(() => readFile(join(parent, 'kitty-args.jsonl')), error => error.code === 'ENOENT')
   await writeFile(join(external, 'run.json'), JSON.stringify({
@@ -139,7 +149,10 @@ test('HTTP launch API keeps draining the queue after the server closes', async t
   assert.ok(finished.jobs[0].endedAt <= finished.jobs[1].startedAt)
   for (const job of finished.jobs) {
     const record = JSON.parse(await readFile(join(directory, job.runId, 'run.json'), 'utf8'))
-    assert.deepEqual(record.args, ['-n', '--scan-mode', 'quick', '--target=' + job.target])
+    assert.deepEqual(record.args, [
+      '-n', '--scan-mode', 'quick', '--target=' + job.target,
+      '--instruction', 'Use a maximum of three agents at a time.\n\nFocus on login.',
+    ])
     assert.equal(record.cwd, parent)
   }
   const launches = (await readFile(join(parent, 'kitty-args.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)

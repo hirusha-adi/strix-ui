@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { createServer as createSocket } from 'node:net'
 import { mkdtemp, mkdir, readFile, rm, writeFile, chmod } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,7 +11,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { hasPendingQueueJobs, readQueueStore, writeQueueStore } from '../server/queue-db.mjs'
-import { ensureWorker, parseBaseCommand, readQueue, sendCommand } from '../server/worker.mjs'
+import { ensureWorker, parseBaseCommand, readQueue, runControl, sendCommand } from '../server/worker.mjs'
+import { viewerSocketPath } from '../server/strix-viewer.mjs'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function until(read, predicate, timeout = 11000) {
@@ -703,6 +706,139 @@ test('base commands append targets without duplicating trailing target flags', a
   const ended = await until(() => readQueue(directory), queue => queue.jobs[0].status === 'completed')
   const record = JSON.parse(await readFile(join(directory, ended.jobs[0].runId, 'run.json'), 'utf8'))
   assert.deepEqual(record.argv, ['-n', '--label', 'scan set', '--target', 'example.test'])
+})
+
+test('launch instructions combine a selected agent limit with custom text', async t => {
+  const { directory } = await setup(t)
+  const queued = await sendCommand(directory, {
+    type: 'enqueue', targets: ['example.test'],
+    instructionPreset: 'two', customPrompt: 'Focus on the login flow.\nCheck authorization.',
+  })
+  assert.equal(queued.jobs[0].instructionPreset, 'two')
+  assert.equal(queued.jobs[0].customPrompt, 'Focus on the login flow.\nCheck authorization.')
+  const finished = await until(() => readQueue(directory), queue => queue.jobs[0].status === 'completed')
+  const run = JSON.parse(await readFile(join(directory, finished.jobs[0].runId, 'run.json'), 'utf8'))
+  const at = run.argv.indexOf('--instruction')
+  assert.ok(at >= 0)
+  assert.equal(run.argv[at + 1], 'Use a maximum of two agents at a time.\n\nFocus on the login flow.\nCheck authorization.')
+  await assert.rejects(() => sendCommand(directory, {
+    type: 'enqueue', targets: ['bad.test'], instructionPreset: 'unlimited',
+  }), error => error.status === 400)
+  await assert.rejects(() => sendCommand(directory, {
+    type: 'enqueue', targets: ['bad.test'], customPrompt: '   ',
+  }), error => error.status === 400)
+})
+
+test('a managed running scan can pause and resume without handing off the queue', async t => {
+  const { directory, parent, kittyLog } = await setup(t)
+  const strix = join(parent, 'strix')
+  await writeFile(strix, [
+    '#!/usr/bin/env node',
+    "const fs=require('node:fs')",
+    "const path=require('node:path')",
+    "const argv=process.argv.slice(2)",
+    "const target=argv[argv.indexOf('--target')+1]",
+    "const dir=path.join(process.cwd(),'strix_runs',target+'-'+process.pid)",
+    'fs.mkdirSync(dir)',
+    'const start_time=new Date().toISOString()',
+    "const record=status=>({status,start_time,targets_info:[{original:target}]})",
+    "fs.writeFileSync(path.join(dir,'run.json'),JSON.stringify(record('running')))",
+    "setTimeout(()=>{fs.writeFileSync(path.join(dir,'run.json'),JSON.stringify(record('completed')));process.exit(0)},4000)",
+  ].join('\n'))
+  const queued = await sendCommand(directory, { type: 'enqueue', targets: ['first.test', 'second.test'] })
+  const first = await until(() => readQueue(directory), queue =>
+    queue.jobs[0].status === 'running' && !!queue.jobs[0].runId)
+  const runId = first.jobs[0].runId
+  assert.equal((await runControl(directory, runId)).controllable, true)
+  await sendCommand(directory, { type: 'pause', runId })
+  assert.equal((await runControl(directory, runId)).paused, true)
+  await wait(4500)
+  const paused = await readQueue(directory)
+  assert.equal(paused.jobs[0].status, 'running')
+  assert.equal(paused.jobs[0].paused, true)
+  assert.equal(paused.jobs[1].status, 'queued')
+  assert.equal((await readFile(kittyLog, 'utf8')).length, 1)
+  await sendCommand(directory, { type: 'resume', runId })
+  assert.equal((await runControl(directory, runId)).paused, false)
+  await until(() => readQueue(directory), queue => queue.jobs.every(job => job.status === 'completed'), 12000)
+  assert.equal((await readFile(kittyLog, 'utf8')).length, 2)
+  assert.equal((await runControl(directory, runId)).controllable, false)
+  assert.equal(queued.jobs.length, 2)
+})
+
+test('interactive scan accepts an acknowledged instruction through its viewer', async t => {
+  const { directory, parent } = await setup(t)
+  const kitty = join(parent, 'kitty')
+  const strix = join(parent, 'strix')
+  let delivered = null
+  const viewer = createServer(async (request, response) => {
+    if (request.url === '/?token=live-test-token') {
+      response.writeHead(302, { Location: '/', 'Set-Cookie':
+        'strix_viewer_session_123=live-test-token; HttpOnly; SameSite=Strict' })
+      return response.end()
+    }
+    if (request.headers.cookie !== 'strix_viewer_session_123=live-test-token') {
+      response.writeHead(401).end()
+      return
+    }
+    response.setHeader('Content-Type', 'application/json')
+    if (request.url === '/api/capabilities') return response.end(JSON.stringify({ can_steer: true }))
+    if (request.url === '/api/transcript') return response.end(JSON.stringify({
+      agents: [{ id: 'root-agent', parent_id: null, status: 'running' }],
+    }))
+    if (request.url === '/api/agents/steer' && request.method === 'POST') {
+      let body = ''
+      for await (const part of request) body += part
+      delivered = JSON.parse(body)
+      return response.end(JSON.stringify({ ok: true }))
+    }
+    response.writeHead(404).end()
+  })
+  viewer.listen(0, '127.0.0.1')
+  await once(viewer, 'listening')
+  const url = `http://127.0.0.1:${viewer.address().port}/?token=live-test-token`
+  process.env.STRIX_UI_TEST_VIEWER_URL = url
+  const socket = createSocket()
+  t.after(async () => {
+    delete process.env.STRIX_UI_TEST_VIEWER_URL
+    await new Promise(resolve => socket.close(resolve))
+    await new Promise(resolve => viewer.close(resolve))
+  })
+  await writeFile(kitty, [
+    '#!/usr/bin/env node',
+    "const {spawn,spawnSync}=require('node:child_process')",
+    'const args=process.argv.slice(2)',
+    "if(args[0]==='@') process.exit(spawnSync(process.env.BROWSER,[process.env.STRIX_UI_TEST_VIEWER_URL]).status??1)",
+    'const at=args.indexOf(process.execPath)',
+    "const child=spawn(process.execPath,args.slice(at+1),{cwd:args[args.indexOf('--directory')+1],env:process.env,detached:true,stdio:'ignore'})",
+    'child.unref()',
+  ].join('\n'))
+  await writeFile(strix, [
+    '#!/usr/bin/env node',
+    "const fs=require('node:fs')",
+    "const path=require('node:path')",
+    "const args=process.argv.slice(2)",
+    "const target=args[args.indexOf('--target')+1]",
+    "const dir=path.join(process.cwd(),'strix_runs',target+'-'+process.pid)",
+    'fs.mkdirSync(dir)',
+    'const start_time=new Date().toISOString()',
+    "const record=status=>({status,start_time,targets_info:[{original:target}]})",
+    "fs.writeFileSync(path.join(dir,'run.json'),JSON.stringify(record('running')))",
+    "setTimeout(()=>{fs.writeFileSync(path.join(dir,'run.json'),JSON.stringify(record('completed')));process.exit(0)},8000)",
+  ].join('\n'))
+  const queued = await sendCommand(directory, { type: 'enqueue', targets: ['interactive.test'] })
+  assert.equal(queued.jobs[0].baseCommand, 'strix')
+  const jobId = queued.jobs[0].id
+  const running = await until(() => readQueue(directory), queue =>
+    queue.jobs[0].status === 'running' && !!queue.jobs[0].runId)
+  const runId = running.jobs[0].runId
+  socket.listen(viewerSocketPath(join(parent, '.strix-ui', 'runtime'), jobId))
+  await once(socket, 'listening')
+  const ready = await until(() => runControl(directory, runId), control => control.canInstruct, 5000)
+  assert.equal(ready.instructionMode, 'interactive')
+  await sendCommand(directory, { type: 'instruction', runId, prompt: 'Focus on auth.' })
+  assert.deepEqual(delivered, { agent_id: 'root-agent', message: 'Focus on auth.' })
+  await until(() => readQueue(directory), queue => queue.jobs[0].status === 'completed', 12000)
 })
 
 test('base command parser rejects shell syntax and unfinished quoting', async t => {

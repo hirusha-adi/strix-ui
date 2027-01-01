@@ -14,7 +14,7 @@ For installation and everyday use, start with the [project README](../README.md)
 
 ```mermaid
 flowchart LR
-  Client[Browser or local tool] <-->|HTTP on 127.0.0.1| Server[Strix UI server]
+  Client[Browser or network tool] <-->|HTTP on port 4173| Server[Strix UI server]
   Server -->|reads| Runs[strix_runs / scan folders]
   Server <-->|private inbox and reply files| Worker[Detached queue worker]
   Server -->|reads queue state| SQLite[SQLite beside strix_runs]
@@ -25,7 +25,7 @@ flowchart LR
   Strix -->|writes results| Runs
 ```
 
-The Node server serves the React UI and a JSON API. It reads scan files on demand and refreshes the run index while the browser is open. The detached worker owns queued jobs and scan launches, so closing the browser or server does not stop it. The worker and web server can be restarted with the same `strix_runs` path to resume viewing the same runs and queue.
+The Node server serves the React UI and a JSON API on all IPv4 interfaces by default. It reads scan files on demand and refreshes the run index while the browser is open. The detached worker owns queued jobs and scan launches, so closing the browser or server does not stop it. The worker and web server can be restarted with the same `strix_runs` path to resume viewing the same runs and queue.
 
 A **job** is a target waiting in or moving through the queue. A **run** is the result folder Strix creates. The worker links a job to its run once it can identify the new folder, after which both the web UI and API can show its live results.
 

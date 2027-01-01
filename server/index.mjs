@@ -3,6 +3,7 @@ import { realpathSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
+import { isIP } from 'node:net'
 import { basename, dirname, extname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
@@ -12,7 +13,7 @@ import { readLog } from './log.mjs'
 import { readLogSearch } from './log-search.mjs'
 import { readAgentTimeline } from './agents.mjs'
 import { readTable } from './table.mjs'
-import { ensureWorker, hasLocalStrixProcess, readQueue, sendCommand } from './worker.mjs'
+import { ensureWorker, hasLocalStrixProcess, readQueue, runControl, sendCommand } from './worker.mjs'
 import { hasPendingQueueJobs } from './queue-db.mjs'
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
@@ -55,6 +56,19 @@ async function serveFile(res, file, type) {
 
 function checkRun(id) {
   if (!id || id.startsWith('.') || /[/\\\0:]/.test(id)) throw invalid('Invalid run ID')
+}
+
+function addressedToServer(req) {
+  if (typeof req.headers.host !== 'string') return false
+  let address
+  try { address = new URL('http://' + req.headers.host) }
+  catch { return false }
+  if (address.username || address.password || address.pathname !== '/' ||
+      address.search || address.hash ||
+      (address.port && Number(address.port) !== req.socket.localPort)) return false
+  const host = address.hostname
+  const local = req.socket.localAddress
+  return host === local || (host === 'localhost' && local === '127.0.0.1')
 }
 
 async function readBody(req) {
@@ -125,9 +139,9 @@ export function createApp(directory, assets = dist) {
     ].join('; '))
 
     try {
-      if (!/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(req.headers.host)
+      if (!addressedToServer(req)
           || (req.headers['sec-fetch-site'] === 'cross-site' && req.url !== '/')) {
-        throw invalid('Local requests only', 403)
+        throw invalid('Requests must use this server address', 403)
       }
       const { pathname, searchParams } = new URL(req.url, 'http://localhost')
       if (pathname === '/api/queue' && req.method === 'GET') {
@@ -147,7 +161,27 @@ export function createApp(directory, assets = dist) {
       if (pathname === '/api/jobs' && req.method === 'POST') {
         const body = await readBody(req)
         const targets = body.targets ?? (typeof body.target === 'string' ? [body.target] : undefined)
-        return json(res, await sendCommand(directory, { type: 'enqueue', targets, baseCommand: body.baseCommand }), 201)
+        return json(res, await sendCommand(directory, {
+          type: 'enqueue', targets, baseCommand: body.baseCommand,
+          instructionPreset: body.instructionPreset, customPrompt: body.customPrompt,
+        }), 201)
+      }
+      const controlRoute = pathname.match(/^\/api\/runs\/([^/]+)\/(control|instructions|pause|resume)$/)
+      if (controlRoute) {
+        const id = decodeURIComponent(controlRoute[1])
+        checkRun(id)
+        if (controlRoute[2] === 'control' && req.method === 'GET') {
+          return json(res, await runControl(directory, id))
+        }
+        if (['pause', 'resume'].includes(controlRoute[2]) && req.method === 'POST') {
+          await sendCommand(directory, { type: controlRoute[2], runId: id })
+          return json(res, await runControl(directory, id))
+        }
+        if (controlRoute[2] === 'instructions' && req.method === 'POST') {
+          const body = await readBody(req)
+          await sendCommand(directory, { type: 'instruction', runId: id, prompt: body.prompt })
+          return json(res, { ok: true })
+        }
       }
       const jobRoute = pathname.match(/^\/api\/jobs\/([^/]+)$/)
       if (jobRoute) {
@@ -219,20 +253,23 @@ async function main() {
   const { values, positionals } = parseArgs({
     options: {
       port: { type: 'string', short: 'p', default: '4173' },
+      host: { type: 'string', default: '0.0.0.0' },
       help: { type: 'boolean', short: 'h' },
     },
     allowPositionals: true,
   })
-  const usage = 'Usage: strix-ui /path/to/strix_runs [--port 4173]'
+  const usage = 'Usage: strix-ui /path/to/strix_runs [--port 4173] [--host 0.0.0.0]'
   if (values.help) return console.log(usage)
   if (positionals.length !== 1) throw new Error(usage)
   const port = Number(values.port)
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Expected a port from 1 to 65535')
+  const host = values.host
+  if (isIP(host) !== 4) throw new Error('Expected --host to be an IPv4 address')
   const directory = await realpath(positionals[0])
   if (!(await stat(directory)).isDirectory()) throw new Error(`Expected a directory: ${directory}`)
   const app = createApp(directory)
   try {
-    app.listen(port, '127.0.0.1')
+    app.listen(port, host)
     await once(app, 'listening')
     await ensureWorker(directory)
   } catch (error) {
@@ -240,7 +277,7 @@ async function main() {
     if (error.code === 'EADDRINUSE') throw new Error(`Port ${port} is busy. Use --port to choose another.`)
     throw error
   }
-  console.log(`Strix UI  http://127.0.0.1:${port}/\nReading   ${directory}`)
+  console.log(`Strix UI  http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}/\nListening ${host}:${port}\nReading   ${directory}`)
   // Wake an idle manager for queued work or for a scan started outside this
   // UI. The SQLite probe avoids loading the full queue on each heartbeat.
   let checking = false

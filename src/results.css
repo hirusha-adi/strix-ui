@@ -6,6 +6,21 @@
 .run-meta { color: var(--muted); flex-wrap: wrap; row-gap: 6px; font-size: 13px; margin-bottom: 14px; }
 .run-meta code { color: inherit; font-size: 12px; overflow-wrap: anywhere; }
 .run-meta > :not(:last-child)::after { content: '·'; padding-left: 12px; color: #808080; }
+.scan-controls { display: grid; padding: 18px 20px; gap: 13px; margin-bottom: 20px; }
+.scan-controls-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.scan-controls-heading h2 { font-size: 15px; font-weight: 620; margin: 0; }
+.scan-controls-heading p { color: var(--muted); font-size: 12px; margin: 4px 0 0; line-height: 1.5; }
+.scan-controls-heading .action { flex: none; }
+.scan-instruction-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: end; }
+.scan-instruction-form label { grid-column: 1 / -1; font-size: 12px; font-weight: 560; }
+.scan-instruction-form textarea { min-width: 0; min-height: 78px; resize: vertical; background: #080808; color: var(--text); border: 1px solid #303030; font-size: 13px; }
+.scan-instruction-form textarea:focus { outline: 2px solid #999; outline-offset: 1px; }
+.scan-instruction-form .action { align-self: end; }
+.scan-controls-paused, .scan-controls-error, .scan-controls-notice { margin: 0; padding: 9px 11px; border-radius: 6px; font-size: 12px; line-height: 1.5; }
+.scan-controls-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.scan-controls-paused { border: 1px solid #3c4658; background: #11161e; color: #c8dbf5; }
+.scan-controls-error { border: 1px solid #683333; background: #281818; color: #ffa2a2; }
+.scan-controls-notice { border: 1px solid #404040; background: #1b1b1b; color: #ddd; }
 .run-nav { height: 49px; border-bottom: 1px solid var(--border); margin: 0 0 24px; overflow-x: auto; }
 .run-nav [aria-current]::after { inset: auto 0 0; }
 .run-nav a { font-size: 13.5px; white-space: nowrap; }
@@ -55,6 +70,11 @@
   .finding-link small span { display: inline; }
 }
 @media (max-width: 760px) {
+  .scan-controls-heading { flex-wrap: wrap; }
+  .scan-controls-heading .action { width: 100%; justify-content: center; }
+  .scan-instruction-form { grid-template-columns: minmax(0, 1fr); }
+  .scan-instruction-form label { grid-column: 1; }
+  .scan-instruction-form .action { justify-self: stretch; justify-content: center; }
   .findings-toolbar .search-field { width: 100%; }
   .findings-mobile-sort { display: flex; align-items: stretch; gap: 8px; margin: -2px 0 14px; }
   .findings-mobile-sort .filter { min-width: 0; flex: 1; }

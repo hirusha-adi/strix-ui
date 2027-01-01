@@ -102,6 +102,7 @@ test('browses results and picks up new files in an initially empty directory', a
   await page.getByPlaceholder('Filter rows').fill('object')
   await text('Other').waitFor({ state: 'hidden' })
   await noOverflow()
+  await button('Open navigation').click()
   await page.getByRole('navigation', { name: 'Main' }).getByText('Scan runs').click()
   await text('Total runs').waitFor()
   await noOverflow()

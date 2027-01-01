@@ -9,41 +9,18 @@ import {
 import { Empty, Filter, RunLabel, SearchBox, SeverityBar, SortHead, Stamp, Status, usePage } from './shared'
 import './runs.css'
 
-function Radar() {
-  return <div className="radar-art" aria-hidden>
-    <div className="radar-field" />
-    <svg viewBox="0 0 260 184" fill="none">
-      <defs>
-        <radialGradient id="glow">
-          <stop stopColor="#59ffdb" stopOpacity=".5" />
-          <stop offset="1" stopColor="#30e9c5" stopOpacity="0" />
-        </radialGradient>
-        <linearGradient id="ray" x1="0" y1="1" x2="1" y2="0">
-          <stop stopColor="#44ffcf"/><stop offset=".83" stopColor="#44ffcf"/><stop offset="1" stopColor="#44ffcf" stopOpacity="0"/>
-        </linearGradient>
-      </defs>
-      <g transform="translate(137 92)">
-        <g stroke="#42e7c0" strokeWidth=".9">
-          {[24,46,68,90,112,134].map((r,i) =>
-            <circle key={r} r={r} opacity={0.41 - i * .067} />)}
-          <path d="M-140 0H140M0 -100V100" opacity=".28" />
-          <path d="M-100 -100L100 100M-100 100L100 -100" opacity=".17" strokeDasharray="3 5" />
-          <circle r="79" strokeDasharray="1 5.2" opacity=".32" strokeWidth="3" />
-          <circle r="101" strokeDasharray="1 8.9" opacity=".2" />
-          <g opacity=".48">
-            <path d="M-68 -4v8M68 -4v8M-4 68h8M-4 -68h8M-90 -4v8M90 -4v8" />
-          </g>
-        </g>
-        <path d="M0 0L94 -69" stroke="url(#ray)" strokeWidth="1.7" />
-        {[[0,0,2.6],[-48,-24,3],[37,-38,3.4],[56,22,2.8],[-20,32,2.5]].map(([x,y,r]) =>
-          <g key={x} transform={'translate(' + x + ' ' + y + ')'}>
-            <circle r={r*5} fill="url(#glow)" />
-            <circle r={r*2.1} stroke="#55ffda" strokeOpacity=".38" strokeWidth=".8" />
-            <circle r={r} fill="#68ffdc" />
-          </g>)}
-      </g>
-    </svg>
-  </div>
+function StatusRing({ runs, statuses }: { runs: Run[]; statuses: string[] }) {
+  let start = 0
+  return <svg className="status-ring" viewBox="0 0 112 112" aria-hidden="true">
+    {statuses.map(status => {
+      const length = runs.filter(r => r.status === status).length / runs.length * 100
+      const offset = -start
+      start += length
+      const arc = statuses.length === 1 ? 100 : Math.max(0.2, length - 0.9)
+      return <circle key={status} cx="56" cy="56" r="47" fill="none" data-status={status}
+        pathLength="100" strokeDasharray={arc + ' ' + (100 - arc)} strokeDashoffset={offset} />
+    })}
+  </svg>
 }
 
 function Overview({ runs, route }: { runs: Run[]; route: Route }) {
@@ -51,7 +28,7 @@ function Overview({ runs, route }: { runs: Run[]; route: Route }) {
   const findings = runs.flatMap(run => run.findings)
   return <section className="overview" aria-label="Scan summary">
     <div className="card run-total">
-      <Radar />
+      <StatusRing runs={runs} statuses={statuses} />
       <div className="metric-title"><ScanLine size={18} />Total runs</div>
       <div className="metric-total">{runs.length}</div>
       <div className="status-legend">

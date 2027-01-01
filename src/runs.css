@@ -4,38 +4,28 @@
 .view-switch, .view-switch button, .run-mode, .finding-count, .tile-heading, .tile-row, .runs-footer, .runs-footer > span {
   display: flex; align-items: center;
 }
-.metric-title { font-size: 14px; font-weight: 510; color: #c2cbd7; gap: 9px; }
+.metric-title { font-size: 14px; font-weight: 510; color: #ccc; gap: 9px; }
 .metric-title > svg { color: var(--accent); }
 .metric-total { font-size: 42px; font-weight: 625; line-height: 1.12; letter-spacing: -.048em; }
 .more-link { margin-left: auto; color: var(--muted); font-size: 12.5px; gap: 5px; font-weight: 475; }
 .metric-middle { gap: 26px; }
 .metric-middle .severity-bar { height: 10px; }
-.status-legend, .severity-legend { color: #acb6c4; gap: 20px; font-size: 13px; flex-wrap: wrap; }
+.status-legend, .severity-legend { color: #aaa; gap: 20px; font-size: 13px; flex-wrap: wrap; }
 .severity-legend { justify-content: space-between; gap: 10px; }
 .severity-legend a, .status-legend button { gap: 6px; }
 .severity-legend b, .status-legend b { color: var(--text); font-weight: 600; }
 .severity-legend .dot, .status-legend .dot { margin-right: 2px; width: 8px; height: 8px; }
 .severity-legend a:hover, .status-legend button:hover, .status-legend button[aria-pressed=true] { color: var(--tone, var(--text)); }
 .run-total { overflow: hidden; isolation: isolate; }
-.radar-art {
-  position: absolute; top: 50%; right: 0; transform: translateY(-50%); z-index: -1;
-  width: min(57%, 287px); aspect-ratio: 260 / 184; pointer-events: none;
-  mask-image: linear-gradient(to right, transparent, black 27%);
+.status-ring {
+  position: absolute; width: min(34%, 120px); top: 50%; right: 7%;
+  transform: translateY(-50%) rotate(-90deg); z-index: -1;
 }
-.radar-field { position: absolute; inset: 0; opacity: .8;
-  background: radial-gradient(circle at 52.69% 50%, #148c7460, #1087751a 40%, transparent 70%),
-    linear-gradient(#42cbaa10 1px, transparent 1px) center / 8.5% 12%,
-    linear-gradient(to right, #42cbaa10 1px, transparent 1px) center / 8.5% 12%;
-}
-.radar-field::before {
-  content: ''; position: absolute; width: 92%; aspect-ratio: 1; top: 50%; left: 52.69%; transform: translate(-50%, -50%);
-  background: conic-gradient(from -7deg, transparent 0deg, #18c4a625 25deg, #24ebba77 59deg, transparent 61deg);
-  mask-image: radial-gradient(closest-side, black 34%, #000a 66%, transparent 100%);
-}
-.radar-art svg { position: relative; width: 100%; }
-.view-switch { background: var(--panel); border: 1px solid #303742; border-radius: 7px; overflow: hidden; }
+.status-ring circle { stroke: var(--tone, var(--muted)); stroke-width: 9; }
+.status-legend { max-width: 66%; gap: 8px 16px; }
+.view-switch { background: var(--panel); border: 1px solid #2c2c2c; border-radius: 7px; overflow: hidden; }
 .view-switch button { width: 39px; height: 36px; justify-content: center; color: var(--muted); }
-.view-switch button[aria-pressed=true] { color: var(--accent); background: #1d3433; }
+.view-switch button[aria-pressed=true] { color: var(--accent); background: #292929; }
 .view-switch button:hover { color: var(--text); }
 .view-switch button + button { border-left: 1px solid var(--border); }
 .run-table { table-layout: fixed; }
@@ -47,15 +37,15 @@
 .run-table .go-col { width: 5%; }
 .run-table .run-label { max-width: 100%; }
 .run-table td { padding-block: 19px; }
-.run-mode { gap: 7px; color: #ced6df; font-size: 13.5px; text-transform: capitalize; }
-.run-mode svg { color: #8f9daf; }
+.run-mode { gap: 7px; color: #ccc; font-size: 13.5px; text-transform: capitalize; }
+.run-mode svg { color: #929292; }
 .finding-count { gap: 12px; }
 .finding-count strong { font-size: 14px; min-width: 2ch; font-variant-numeric: tabular-nums; }
 .finding-count .severity-bar { max-width: 98px; height: 6px; gap: 2px; border-radius: 3px; }
-.duration-col { font-variant-numeric: tabular-nums; color: #d3d9e2; font-size: 13.5px; }
+.duration-col { font-variant-numeric: tabular-nums; color: #d5d5d5; font-size: 13.5px; }
 .run-grid { display: grid; gap: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .run-tile { padding: 21px; gap: 19px; cursor: pointer; }
-.run-tile:hover { --bs-card-border-color: #454e5c; }
+.run-tile:hover { --bs-card-border-color: #505050; }
 .tile-heading, .tile-row { gap: 12px; justify-content: space-between; }
 .tile-heading > svg, .tile-row { color: var(--muted); }
 .tile-row .finding-count { width: 124px; color: var(--text); }
@@ -63,10 +53,10 @@
 .runs-footer { justify-content: space-between; gap: 16px; margin-top: 17px; }
 .runs-footer .list-footer { margin-top: 0; flex: 1; }
 .runs-footer > span { color: var(--muted); font-size: 12.5px; gap: 7px; }
-@media (max-width: 1150px) {
+@media (max-width: 1420px) {
   .overview { gap: 16px; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr); }
   .overview .card { padding: 20px; }
-  .radar-art { right: -15px; width: 60%; mask-image: linear-gradient(to right, transparent, black 43%); }
+  .status-ring { width: 26%; }
   .run-table .date-col { width: 15%; }
   .run-table th:first-child { width: 27%; }
   .run-table th:nth-child(2) { width: 16%; }
@@ -74,7 +64,7 @@
   .run-mode { font-size: 13px; }
   .run-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 960px) {
+@media (max-width: 1230px) {
   .overview { grid-template-columns: 38% minmax(0, 1fr); gap: 12px; }
   .overview .card { min-height: 160px; padding: 18px; }
   .status-legend { gap: 14px; }
@@ -91,7 +81,7 @@
 @media (max-width: 820px) {
   .overview { display: flex; flex-direction: column; margin-bottom: 20px; }
   .overview .card { gap: 11px; min-height: 0; }
-  .radar-art { width: 230px; right: 0; }
+  .status-ring { width: 100px; right: 20px; }
   .metric-total { font-size: 34px; }
   .run-table .duration-col { display: none; }
   .run-table th:nth-child(4) { width: 17%; }
@@ -114,7 +104,7 @@
   .severity-legend a { display: grid; grid-template-columns: auto auto; justify-content: start; font-size: 11px; gap: 3px; }
   .severity-legend b { grid-column: 1/-1; font-size: 14px; }
   .severity-legend .dot { width: 6px; height: 6px; }
-  .radar-art { width: 200px; right: -22px; }
+  .status-ring { width: 25%; right: 5%; }
   .view-switch button { width: 32px; }
   .run-table .globe, .run-table .go-col { display: none; }
   .run-table th:first-child { width: 48%; }

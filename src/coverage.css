@@ -11,23 +11,23 @@
 .cov-switch button { padding: 6px 12px; border-radius: 5px; font-weight: 510; }
 .cov-switch button:hover { color: var(--text); }
 .cov-switch b { margin-left: 4px; font-size: 12px; }
-.cov-switch [aria-pressed=true] { background: #1d3435; color: var(--accent); }
+.cov-switch [aria-pressed=true] { background: #232323; color: var(--accent); }
 .cov-columns {
   display: grid; grid-template-columns: minmax(0, 1fr) 205px 170px 16px; align-items: center;
   padding: 16px 22px; gap: 16px;
 }
 .cov-list[data-gaps=true] .cov-columns { grid-template-columns: minmax(0, 1fr) 205px 16px; }
-.cov-list > .cov-columns { background: #1a1f26; color: #a4aebe; padding-block: 13px; font-size: 12.5px; font-weight: 520; }
+.cov-list > .cov-columns { background: #121212; color: #aaa; padding-block: 13px; font-size: 12.5px; font-weight: 520; }
 .cov-list details { border-top: 1px solid var(--border); }
 .cov-list summary::-webkit-details-marker { display: none; }
 .cov-list summary:focus-visible { outline-offset: -3px; }
-.cov-list summary:hover, .cov-list details[open] summary { background: #1a2028; }
+.cov-list summary:hover, .cov-list details[open] summary { background: #161616; }
 .cov-list summary svg { color: var(--muted); }
 .cov-list details[open] summary svg { color: var(--accent); transform: rotate(90deg); }
 .cov-surface { overflow-wrap: anywhere; }
 .cov-surface strong { font-weight: 530; }
 .cov-surface small { display: block; margin-top: 4px; color: var(--muted); font-size: 12.5px; }
-.cov-list time { color: #d3d9e2; font-size: 13px; }
+.cov-list time { color: #d5d5d5; font-size: 13px; }
 .cov-list .severity-tag { justify-self: start; white-space: normal; overflow-wrap: anywhere; }
 .cov-list [data-outcome=reported] { --tone: var(--high); }
 .cov-list [data-outcome=needs_follow_up], .cov-list [data-outcome=unrecorded_risk_class] { --tone: var(--medium); }

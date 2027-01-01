@@ -1,11 +1,6 @@
 # Strix UI
 
-```text
-╭────────────────────────────────────────╮
-│  STRIX UI                    ● LOCAL   │
-│  runs ── findings ── activity ── logs  │
-╰────────────────────────────────────────╯
-```
+![Strix UI Scan runs page with an hourly vulnerability timeline](docs/strix-ui-dashboard.png)
 
 A local dashboard for browsing Strix scan results and queuing new scans. **Strix UI is an independent project and is not affiliated with, endorsed by, or maintained by the developers of Strix.**
 

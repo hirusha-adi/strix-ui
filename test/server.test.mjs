@@ -118,6 +118,7 @@ test('paginates only Strix agent tables, with no database side effects', async t
   await mkdir(state)
   const db = new DatabaseSync(join(state, 'agents.db'))
   db.exec(`
+    PRAGMA journal_mode=WAL;
     CREATE TABLE agent_messages (id INTEGER PRIMARY KEY, session_id TEXT, message_data TEXT, created_at TEXT);
     INSERT INTO agent_messages VALUES (1,'A','{}',''),(2,'B','{}',''),(3,'A','{}','');
   `)

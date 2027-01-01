@@ -1,3 +1,6 @@
+import { constants, copyFile, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { invalid } from './runs.mjs'
 
@@ -24,9 +27,19 @@ export async function readTable(filename, params) {
   // journal or shared-memory files in the scan directory.
   const { DatabaseSync } = await import('node:sqlite')
   const uri = pathToFileURL(filename).href + '?mode=ro&immutable=1'
-  let db
+  let db, temp
   try {
-    db = new DatabaseSync(uri, { readOnly: true })
+    try {
+      db = new DatabaseSync(uri, { readOnly: true })
+    } catch (error) {
+      // Older Node releases cannot open SQLite URIs. Opening a WAL database
+      // directly can create sidecar files even with a read-only connection.
+      if (error.errcode !== 14) throw error // SQLITE_CANTOPEN
+      temp = await mkdtemp(join(tmpdir(), 'strix-ui-'))
+      const copy = join(temp, 'agents.db')
+      await copyFile(filename, copy, constants.COPYFILE_FICLONE)
+      db = new DatabaseSync(copy, { readOnly: true })
+    }
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON')
     const total = db.prepare(`SELECT count(*) AS total FROM ${table} ${where}`).get(...args).total
     const rows = db.prepare(`
@@ -38,5 +51,6 @@ export async function readTable(filename, params) {
     throw invalid('Unable to read this agent database', 422)
   } finally {
     db?.close()
+    if (temp) await rm(temp, { recursive: true, force: true })
   }
 }

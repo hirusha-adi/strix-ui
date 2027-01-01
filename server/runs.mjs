@@ -51,6 +51,7 @@ async function listFiles(root, warnings, dir = '', files = []) {
 
 const text = value => typeof value === 'string' ? value.trim() : ''
 const number = value => Number.isFinite(value) ? value : 0
+const count = value => Number.isFinite(value) && value >= 0 ? value : null
 
 function date(value) {
   const parsed = Date.parse(text(value).replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) UTC$/, '$1T$2Z'))
@@ -69,6 +70,13 @@ function finding(entry, index) {
     target: text(entry?.target),
     timestamp: date(entry?.timestamp),
     endpoint: text(entry?.endpoint),
+    cwe: text(entry?.cwe).toUpperCase(),
+    confidence: text(entry?.confidence).toLowerCase(),
+    fixEffort: text(entry?.fix_effort).toLowerCase(),
+    method: text(entry?.method).toUpperCase(),
+    findingClass: text(entry?.finding_class).toLowerCase(),
+    agentId: text(entry?.agent_id),
+    fingerprint: text(entry?.fingerprint),
   }
 }
 
@@ -99,7 +107,8 @@ async function csvFindings(file, reports) {
 
 const markdownPath = /^vulnerabilities\/[^/]+\.md$/i
 const indexFile = ({ path }) => path === 'run.json' || path === 'vulnerabilities.json' ||
-  path === 'vulnerabilities.csv' || path === 'penetration_test_report.md' || markdownPath.test(path)
+  path === 'vulnerabilities.csv' || path === 'coverage.json' ||
+  path === 'penetration_test_report.md' || markdownPath.test(path)
 
 function unchanged(previous, files) {
   return previous.length === files.length && files.every((file, i) => {
@@ -134,6 +143,7 @@ async function describeRun(directory, id, previous) {
   }
 
   const run = await read('run.json', readIndexJson) ?? {}
+  const coverage = await read('coverage.json', readIndexJson) ?? {}
   const data = await read('vulnerabilities.json', readIndexJson)
   const entries = Array.isArray(data) ? data : data?.vulnerabilities
   let findings
@@ -166,6 +176,11 @@ async function describeRun(directory, id, previous) {
       requests: number(usage?.requests),
       tokens: number(usage?.total_tokens),
       cost: number(usage?.cost ?? usage?.observed_cost),
+    },
+    coverage: {
+      surfacesReviewed: count(coverage.summary?.surfaces_reviewed),
+      gaps: count(coverage.summary?.gaps),
+      complete: typeof coverage.completeness?.complete === 'boolean' ? coverage.completeness.complete : null,
     },
     findings,
     files,

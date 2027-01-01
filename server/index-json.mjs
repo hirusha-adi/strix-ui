@@ -12,8 +12,14 @@ const runFields = {
 }
 const findingFields = [{
   id: true, title: true, target: true, endpoint: true, timestamp: true, severity: true, cvss: true,
+  cwe: true, confidence: true, fix_effort: true, method: true, finding_class: true,
+  agent_id: true, fingerprint: true,
 }]
 const wrappedFindings = { vulnerabilities: findingFields }
+const coverageFields = {
+  summary: { surfaces_reviewed: true, gaps: true },
+  completeness: { complete: true },
+}
 
 export async function readIndexJson(file, path) {
   // Native parsing is faster on ordinary runs. On large files, skip request
@@ -21,7 +27,7 @@ export async function readIndexJson(file, path) {
   if ((await file.stat()).size <= 2 * 1024 * 1024) return JSON.parse(await file.readFile('utf8'))
 
   const filter = keys => {
-    let fields = path === 'run.json' ? runFields :
+    let fields = path === 'run.json' ? runFields : path === 'coverage.json' ? coverageFields :
       typeof keys[0] === 'number' ? findingFields : wrappedFindings
     for (const key of keys) {
       if (Array.isArray(fields) && typeof key === 'number') fields = fields[0]

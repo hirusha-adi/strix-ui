@@ -8,6 +8,13 @@ export interface Finding {
   target: string
   timestamp: string | null
   endpoint: string
+  cwe: string
+  confidence: string
+  fixEffort: string
+  method: string
+  findingClass: string
+  agentId: string
+  fingerprint: string
 }
 
 export interface Run {
@@ -20,6 +27,7 @@ export interface Run {
   startTime: string | null
   endTime: string | null
   usage: { requests: number; tokens: number; cost: number }
+  coverage: { surfacesReviewed: number | null; gaps: number | null; complete: boolean | null }
   findings: Finding[]
   files: { path: string; size: number; modified: string }[]
   warnings: string[]

@@ -51,17 +51,26 @@ test('lists run summaries and picks up new results without a restart', async t =
   assert.equal(item.endTime, null)
   assert.deepEqual(item.targets, ['example.org', 'https://example.com'])
   assert.deepEqual(item.usage, { requests: 1, tokens: 35, cost: 0.02 })
+  assert.deepEqual(item.coverage, { surfacesReviewed: null, gaps: null, complete: null })
   assert.deepEqual(item.findings, [])
   await writeFile(join(run, 'vulnerabilities.json'), JSON.stringify([{
     id: 'vuln-1', title: 'Example', severity: 'Low', timestamp: '2026-02-01 00:01:00 UTC',
-    cvss: 2.1, description: 'Not part of the index',
+    cvss: 2.1, cwe: 'CWE-79', confidence: 'HIGH', fix_effort: 'low',
+    method: 'get', finding_class: 'dynamic', agent_id: 'agent-1', fingerprint: 'stable-1',
+    description: 'Not part of the index',
   }]))
+  await writeFile(join(run, 'coverage.json'), JSON.stringify({
+    summary: { surfaces_reviewed: 12, gaps: 3 }, completeness: { complete: true },
+  }))
   const { runs } = await list()
   assert.deepEqual(runs[0].findings, [{
     id: 'vuln-1', title: 'Example', severity: 'low', timestamp: '2026-02-01T00:01:00.000Z',
-    cvss: 2.1, target: '', endpoint: '',
+    cvss: 2.1, target: '', endpoint: '', cwe: 'CWE-79', confidence: 'high',
+    fixEffort: 'low', method: 'GET', findingClass: 'dynamic', agentId: 'agent-1',
+    fingerprint: 'stable-1',
   }])
-  assert.deepEqual(runs[0].files.map(f => f.path), ['run.json', 'vulnerabilities.json'])
+  assert.deepEqual(runs[0].coverage, { surfacesReviewed: 12, gaps: 3, complete: true })
+  assert.deepEqual(runs[0].files.map(f => f.path), ['coverage.json', 'run.json', 'vulnerabilities.json'])
 })
 
 test('indexes large usage histories and finding bodies without dropping rows or changing source files', async t => {
@@ -69,7 +78,8 @@ test('indexes large usage histories and finding bodies without dropping rows or 
   const detail = 'x'.repeat(2 * 1024 * 1024)
   const title = 'A'.repeat(65_536) + ' ✓'
   const entries = [
-    { id: 'first', description: detail, title, cvss: 5, target: 'example.org', severity: 'Medium' },
+    { id: 'first', description: detail, title, cvss: 5, target: 'example.org', severity: 'Medium',
+      cwe: 'CWE-89', confidence: 'high', fix_effort: 'medium', agent_id: 'agent-large' },
     { description: 'No title' },
     { id: 'last', endpoint: '/example', timestamp: '2026-01-01 10:00:00 UTC' },
   ]
@@ -78,6 +88,10 @@ test('indexes large usage histories and finding bodies without dropping rows or 
     status: 'running', run_name: 'Large scan', scan_mode: 'deep',
     targets_info: ['first', { original: 'second' }, { details: { target_url: 'third' } }],
     scan_results: { executive_summary: '', technical_analysis: detail },
+  }))
+  await writeFile(join(run, 'coverage.json'), JSON.stringify({
+    summary: { surfaces_reviewed: 81, gaps: 4 }, completeness: { complete: false },
+    entries: [{ body: detail }],
   }))
   for (const data of [entries, { vulnerabilities: entries }]) {
     const original = JSON.stringify(data)
@@ -94,6 +108,11 @@ test('indexes large usage histories and finding bodies without dropping rows or 
     assert.equal(result.findings[0].title, title)
     assert.equal(result.findings[0].cvss, 5)
     assert.equal(result.findings[0].severity, 'medium')
+    assert.equal(result.findings[0].cwe, 'CWE-89')
+    assert.equal(result.findings[0].confidence, 'high')
+    assert.equal(result.findings[0].fixEffort, 'medium')
+    assert.equal(result.findings[0].agentId, 'agent-large')
+    assert.deepEqual(result.coverage, { surfacesReviewed: 81, gaps: 4, complete: false })
     assert.equal(result.findings[2].timestamp, '2026-01-01T10:00:00.000Z')
     assert.equal(result.findings[2].endpoint, '/example')
     const source = await get('/api/file?run=run+1&path=vulnerabilities.json')

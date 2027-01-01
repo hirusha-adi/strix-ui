@@ -102,9 +102,8 @@
   .run-table th:first-child { width: 36%; }
   .run-table th:nth-child(2) { width: 23%; }
 }
-@media (max-width: 820px) {
+@media (max-width: 1060px) {
   .run-extra-filters .filter { max-width: none; }
-  .run-grid { grid-template-columns: minmax(0, 1fr); }
   .mobile-run-sort { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -4px 0 12px; }
   .mobile-run-sort .filter { max-width: none; }
   .mobile-run-sort .action { gap: 7px; }
@@ -133,6 +132,12 @@
   .run-table .finding-count .severity-bar { width: 80px; height: 6px; }
   .run-table time span { display: block; margin: 0; }
   .mobile-run-field-label { display: block; color: var(--muted); font-size: 11px; }
+}
+@media (min-width: 681px) and (max-width: 1060px) {
+  .run-table tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 680px) {
+  .run-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 540px) {
   .severity-legend { display: grid; grid-template-columns: repeat(5, auto); }

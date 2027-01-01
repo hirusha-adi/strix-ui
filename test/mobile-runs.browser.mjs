@@ -121,7 +121,7 @@ test('phone and tablet keep run fields, queue controls, settings, API and naviga
   await page.getByText('strix -n --target example.com', { exact: true }).waitFor()
   await noOverflow(320)
 
-  for (const width of [320, 360, 390, 768]) {
+  for (const width of [320, 360, 390, 568, 768, 1024]) {
     await page.setViewportSize({ width, height: 820 })
     await visit('runs', 'Scan runs', width)
     for (const label of ['Status', 'Mode', 'Findings', 'Started', 'Duration']) {

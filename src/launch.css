@@ -28,6 +28,9 @@
   display: flex; align-items: center; gap: 9px; margin: 0 0 10px 4px; }
 .launch-group h3 span { color: #fff; background: #202020; border-radius: 5px; font-size: 11px; padding: 1px 6px; letter-spacing: 0; }
 .launch-list { overflow: hidden; }
+.launch-more { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding: 14px 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+.launch-more .action { flex: none; }
 .launch-job { padding: 15px 18px; min-height: 70px; }
 .launch-job + .launch-job { border-top: 1px solid var(--border); }
 .launch-job-icon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; background: #1b1b1b; color: #aaa;
@@ -76,6 +79,7 @@
   .launch-job-status { margin-left: 0; }
   .launch-job-main { min-width: calc(100% - 45px); }
   .launch-actions { width: 100%; justify-content: flex-end; }
+  .launch-more { flex-wrap: wrap; }
 }
 .launch-command { display: grid; gap: 8px; }
 .launch-command label { font-size: 13px; font-weight: 560; }

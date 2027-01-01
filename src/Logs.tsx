@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownToLine, ArrowUpRight, Download, Pause, Play, Terminal, WrapText } from 'lucide-react'
 import { fileUrl, formatSize, hasFile, runHref, type Run } from './model'
 import { Loading, SearchBox } from './shared'
@@ -78,7 +78,7 @@ function useLog(run: Run, paused: boolean, seconds: number) {
   return { stream, error }
 }
 
-function LogLine({ line }: { line: string }) {
+const LogLine = memo(function LogLine({ line }: { line: string }) {
   const parts = line.match(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d[.,]\d+)\s+(\w+)\s+(.*)$/)
   if (!parts) return <div className="log-raw">{line || ' '}</div>
   const [, date, time, level, message] = parts
@@ -87,18 +87,24 @@ function LogLine({ line }: { line: string }) {
     <span className="log-level" data-level={level}>{level}</span>
     <span>{message}</span>
   </div>
-}
+})
 
 export function Logs({ run }: { run: Run }) {
   const running = run.status === 'running'
   const [pauseRequested, setPaused] = useState(false)
   const paused = running && pauseRequested
+  const [hidden, setHidden] = useState(() => document.hidden)
   const [follow, setFollow] = useState(true)
   const [wrap, setWrap] = useState(() => localStorage.getItem('wrapLogs') !== 'off')
   const [query, setQuery] = useState('')
   const viewport = useRef<HTMLDivElement>(null)
   const seconds = Number(localStorage.getItem('logInterval')) || 2
-  const { stream, error } = useLog(run, paused, [1, 2, 5, 10].includes(seconds) ? seconds : 2)
+  useEffect(() => {
+    const onVisibilityChange = () => setHidden(document.hidden)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [])
+  const { stream, error } = useLog(run, paused || hidden, [1, 2, 5, 10].includes(seconds) ? seconds : 2)
   const lines = useMemo(() => {
     if (!stream?.text) return []
     const needle = query.toLowerCase()

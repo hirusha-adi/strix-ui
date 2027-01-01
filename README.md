@@ -75,6 +75,10 @@ For incremental log reads, pass `nextOffset` back as `offset` and include `fileI
 
 The server binds to IPv4 loopback. Anyone with access to your local user session can use its launch API and read scan data. Scan files and queued targets can contain private content. The app does not upload them. Fonts, icons, and Bootstrap 6 styles are bundled locally, and Markdown does not execute embedded HTML or fetch remote images.
 
+## Resource use
+
+The server keeps run summaries and file metadata in memory. It reads large JSON artifacts as a stream, omitting request histories and finding details that are not used by the run list while retaining every finding summary. Raw files and SQLite result pages are streamed to clients. Live log reads are limited to 64 KiB per request. The detached queue manager exits when there is no queued or active work and starts again when a new job arrives. Closing the browser also pauses its live log polling.
+
 ## Development
 
 `npm ci` builds the UI automatically. Run `npm run build` after editing React or TypeScript, then reload the page. Restart the viewer after server changes. `npm test` covers the server and queue with temporary synthetic scan directories.

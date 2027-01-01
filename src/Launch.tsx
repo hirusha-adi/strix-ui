@@ -30,6 +30,20 @@ const active = new Set(['starting', 'running'])
 const done = new Set(['completed', 'failed', 'cancelled'])
 const defaultBaseCommand = 'strix -n'
 const baseCommandStorageKey = 'strix.baseCommand'
+const queuePageSize = 100
+
+function sameQueue(a: QueueState | null, b: QueueState) {
+  if (!a || a.maxConcurrent !== b.maxConcurrent ||
+    a.worker.running !== b.worker.running || a.worker.pid !== b.worker.pid ||
+    a.jobs.length !== b.jobs.length) return false
+  return a.jobs.every((job, index) => {
+    const next = b.jobs[index]
+    return job.id === next.id && job.target === next.target && job.baseCommand === next.baseCommand &&
+      job.status === next.status && job.createdAt === next.createdAt &&
+      job.startedAt === next.startedAt && job.endedAt === next.endedAt &&
+      job.runId === next.runId && job.error === next.error && job.position === next.position
+  })
+}
 
 function previewTarget(target: string) {
   return /^[\w./:@%+\-=]+$/.test(target) ? target : `'${target.replaceAll("'", "'\\''")}'`
@@ -85,15 +99,25 @@ function useQueue() {
   const [error, setError] = useState('')
   const [refreshing, setRefreshing] = useState(false)
   const fetching = useRef(false)
+  const revision = useRef(0)
+  const applyQueue = useCallback((next: QueueState) => {
+    revision.current++
+    setQueue(previous => sameQueue(previous, next) ? previous : next)
+  }, [])
   const refresh = useCallback(async (visible = false) => {
     if (fetching.current) return
     fetching.current = true
+    const requestRevision = revision.current
     if (visible) setRefreshing(true)
     try {
-      setQueue(await api<QueueState>('/api/queue'))
-      setError('')
+      const next = await api<QueueState>('/api/queue')
+      if (requestRevision === revision.current) {
+        setQueue(previous => sameQueue(previous, next) ? previous : next)
+        setError('')
+      }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not read the queue.')
+      if (requestRevision === revision.current)
+        setError(cause instanceof Error ? cause.message : 'Could not read the queue.')
     } finally {
       fetching.current = false
       if (visible) setRefreshing(false)
@@ -104,7 +128,7 @@ function useQueue() {
     const timer = window.setInterval(() => { if (!document.hidden) refresh() }, 3000)
     return () => window.clearInterval(timer)
   }, [refresh])
-  return { queue, setQueue, error, refresh, refreshing }
+  return { queue, setQueue: applyQueue, error, refresh, refreshing }
 }
 
 function Job({ job, queuedIndex, totalQueued, onAction, busy }: {
@@ -153,13 +177,19 @@ export function Launch({ directory, onChange }: { directory: string, onChange: (
   const [submitting, setSubmitting] = useState(false)
   const [busy, setBusy] = useState('')
   const [dragging, setDragging] = useState(false)
+  const [queuedLimit, setQueuedLimit] = useState(queuePageSize)
   const file = useRef<HTMLInputElement>(null)
   const targets = useMemo(() => targetsFromText(input), [input])
-  const queued = queue?.jobs.filter(job => job.status === 'queued').sort((a, b) =>
-    (a.position ?? 0) - (b.position ?? 0)) || []
-  const inProgress = queue?.jobs.filter(job => active.has(job.status)) || []
-  const recent = queue?.jobs.filter(job => done.has(job.status)).slice().sort((a, b) =>
-    (b.endedAt || b.createdAt).localeCompare(a.endedAt || a.createdAt)).slice(0, 20) || []
+  const { queued, inProgress, recent } = useMemo(() => {
+    const jobs = queue?.jobs ?? []
+    return {
+      queued: jobs.filter(job => job.status === 'queued').sort((a, b) =>
+        (a.position ?? 0) - (b.position ?? 0)),
+      inProgress: jobs.filter(job => active.has(job.status)),
+      recent: jobs.filter(job => done.has(job.status)).sort((a, b) =>
+        (b.endedAt || b.createdAt).localeCompare(a.endedAt || a.createdAt)).slice(0, 20),
+    }
+  }, [queue])
 
   async function importFile(selected?: File) {
     if (!selected) return
@@ -216,7 +246,6 @@ export function Launch({ directory, onChange }: { directory: string, onChange: (
           method: 'PATCH', body: JSON.stringify({ toIndex: next }),
         })
       setQueue(response)
-      await refresh()
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : 'Could not update this job.')
     } finally { setBusy('') }
@@ -286,8 +315,16 @@ export function Launch({ directory, onChange }: { directory: string, onChange: (
         </div>}
         <div className="launch-group">
           <h3>Waiting <span>{queued.length}</span></h3>
-          {queued.length ? <div className="card launch-list">{queued.map((job, index) => <Job key={job.id} job={job}
-            queuedIndex={index} totalQueued={queued.length} onAction={jobAction} busy={busy} />)}</div> :
+          {queued.length ? <div className="card launch-list">
+            {queued.slice(0, queuedLimit).map((job, index) => <Job key={job.id} job={job}
+              queuedIndex={index} totalQueued={queued.length} onAction={jobAction} busy={busy} />)}
+            {queued.length > queuedLimit && <div className="launch-more">
+              <span>Showing {queuedLimit} of {queued.length} waiting targets</span>
+              <button type="button" className="action" onClick={() => setQueuedLimit(current => current + queuePageSize)}>
+                Show {Math.min(queuePageSize, queued.length - queuedLimit)} more
+              </button>
+            </div>}
+          </div> :
             <div className="card launch-placeholder">No targets waiting. Add one above to start a run.</div>}
         </div>
         {recent.length > 0 && <div className="launch-group">
@@ -301,7 +338,7 @@ export function Launch({ directory, onChange }: { directory: string, onChange: (
 }
 
 export function QueueSettings() {
-  const { queue, setQueue, error, refresh } = useQueue()
+  const { queue, setQueue, error } = useQueue()
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [message, setMessage] = useState('')
@@ -315,7 +352,6 @@ export function QueueSettings() {
     try {
       setQueue(await api<QueueState>('/api/settings', { method: 'PATCH', body: JSON.stringify({ maxConcurrent: value }) }))
       setMessage('Concurrency limit saved.')
-      await refresh()
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : 'Could not save the limit.')
     } finally { setSaving(false) }

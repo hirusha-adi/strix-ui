@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import { basename, extname, join } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -12,7 +12,8 @@ import { readLog } from './log.mjs'
 import { readLogSearch } from './log-search.mjs'
 import { readAgentTimeline } from './agents.mjs'
 import { readTable } from './table.mjs'
-import { ensureWorker, readQueue, sendCommand } from './worker.mjs'
+import { ensureWorker, hasLocalStrixProcess, readQueue, sendCommand } from './worker.mjs'
+import { hasPendingQueueJobs } from './queue-db.mjs'
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
 const mime = {
@@ -240,6 +241,20 @@ async function main() {
     throw error
   }
   console.log(`Strix UI  http://127.0.0.1:${port}/\nReading   ${directory}`)
+  // Wake an idle manager for queued work or for a scan started outside this
+  // UI. The SQLite probe avoids loading the full queue on each heartbeat.
+  let checking = false
+  const monitor = setInterval(async () => {
+    if (checking) return
+    checking = true
+    try {
+      if (await hasPendingQueueJobs(join(dirname(directory), '.strix-ui-queue.sqlite')) ||
+          await hasLocalStrixProcess(directory)) await ensureWorker(directory)
+    } catch (error) { console.error('Could not supervise local Strix processes:', error) }
+    finally { checking = false }
+  }, 15_000)
+  monitor.unref()
+  app.once('close', () => clearInterval(monitor))
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

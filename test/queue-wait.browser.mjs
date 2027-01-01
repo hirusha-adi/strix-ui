@@ -41,8 +41,8 @@ test('queued scans explain the active-run safety hold on a phone', async t => {
   }))
   const origin = `http://127.0.0.1:${server.address().port}`
   await page.goto(origin + '/#/launch')
-  await page.getByText('Waiting for the current scan to finish').waitFor()
-  assert.match(await page.locator('.launch-wait-note').innerText(), /No new Kitty window will open/)
+  await page.getByText('Waiting for scan handoff').waitFor()
+  assert.match(await page.locator('.launch-wait-note').innerText(), /Processes tied to Completed scans close automatically/)
   assert.match(await page.locator('.launch-wait-note a').getAttribute('href'), /active-run\/logs/)
   assert.equal(await page.locator('.launch-job[data-status="queued"]').count(), 1)
   blocked = false

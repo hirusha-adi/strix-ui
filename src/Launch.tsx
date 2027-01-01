@@ -342,7 +342,7 @@ export function Launch({ directory, onChange }: { directory: string, onChange: (
       <div className="launch-section-heading launch-queue-heading">
         <div><h2 id="queue-title">Queue</h2>
           <p>{queue?.worker.running ? `Worker active · PID ${queue.worker.pid}` : 'Worker offline'}
-            {queue && ` · ${inProgress.length} active · launches wait for an empty scan directory`}</p></div>
+            {queue && ` · ${inProgress.length} active · launches follow scan completion`}</p></div>
         <button className="action square" aria-label="Refresh queue" title="Refresh queue" disabled={refreshing}
           onClick={() => refresh(true)}><RefreshCw size={16} className={refreshing ? 'spin' : ''} /></button>
       </div>
@@ -350,8 +350,8 @@ export function Launch({ directory, onChange }: { directory: string, onChange: (
       {error && <p className="launch-alert" role="alert">{error}</p>}
       {!!queued.length && queue?.safety?.blocked && <div className="launch-wait-note" role="status">
         <PauseCircle size={18} />
-        <div><strong>Waiting for the current scan to finish</strong>
-          <p>No new Kitty window will open while a Strix run is active in this scan directory.</p>
+        <div><strong>Waiting for scan handoff</strong>
+          <p>The next Kitty window opens after active Strix processes close. Processes tied to Completed scans close automatically.</p>
           {!!queue.safety.activeRuns.length && <div className="inline">
             {queue.safety.activeRuns.map((run, index) => run.id ?
               <a key={run.id + index} href={runHref(run.id, 'logs')}>

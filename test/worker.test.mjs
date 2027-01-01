@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { ensureWorker, parseBaseCommand, readQueue, sendCommand } from '../server/worker.mjs'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -252,6 +253,61 @@ test('SQLite migration preserves a running legacy job and its runtime handoff', 
   assert.equal(complete.jobs[0].exitCode, 2)
   assert.ok(complete.jobs[1].runId)
   assert.equal((await readFile(kittyLog, 'utf8')).length, 1)
+})
+
+test('SQLite migration retires a verified legacy manager before importing and keeps its scan child alive', async t => {
+  const { directory, parent } = await setup(t)
+  const legacy = join(directory, '.strix-ui')
+  const lock = join(legacy, 'worker.lock')
+  const databasePath = join(parent, '.strix-ui-queue.sqlite')
+  const ready = join(parent, 'legacy-manager-ready.json')
+  const order = join(parent, 'migration-order.txt')
+  const oldJob = {
+    id: 'legacy-finished', target: 'finished.test', baseCommand: 'strix -n', status: 'completed',
+    createdAt: '2026-01-01T00:00:00.000Z', startedAt: '2026-01-01T00:00:01.000Z',
+    endedAt: '2026-01-01T00:00:02.000Z', runId: 'finished-run', error: null, exitCode: 2,
+  }
+  await mkdir(lock, { recursive: true })
+  await writeFile(join(legacy, 'queue.json'), JSON.stringify({
+    schemaVersion: 1, maxConcurrent: 2, jobs: [oldJob], updatedAt: oldJob.endedAt,
+  }))
+  const workerScript = fileURLToPath(new URL('../server/worker.mjs', import.meta.url))
+  const legacyManager = spawn(process.execPath, [
+    '-e', [
+      "const fs=require('node:fs')",
+      "const {spawn}=require('node:child_process')",
+      'const child=spawn(process.execPath,["-e","setInterval(() => {}, 1000)"],{cwd:' + JSON.stringify(parent) + ",detached:true,stdio:'ignore'})",
+      'child.unref()',
+      'fs.writeFileSync(' + JSON.stringify(ready) + ',JSON.stringify({pid:process.pid,scanPid:child.pid}))',
+      "process.on('SIGTERM',()=>{",
+      'fs.writeFileSync(' + JSON.stringify(order) + ',fs.existsSync(' + JSON.stringify(databasePath) + ') ? "database-existed" : "manager-exited-first")',
+      'process.exit(0)',
+      '})',
+      'setInterval(() => {}, 1000)',
+    ].join('\n'), workerScript, '--manager', directory,
+  ], { cwd: parent, stdio: 'ignore' })
+  let scanPid
+  t.after(() => {
+    if (legacyManager.exitCode === null) legacyManager.kill('SIGKILL')
+    if (scanPid) { try { process.kill(scanPid, 'SIGKILL') } catch {} }
+  })
+  const started = await until(() => readFile(ready, 'utf8').then(JSON.parse).catch(() => null), Boolean)
+  scanPid = started.scanPid
+  assert.equal(started.pid, legacyManager.pid)
+  await writeFile(join(lock, 'pid.json'), JSON.stringify({ pid: legacyManager.pid }))
+  const migrated = await readQueue(directory)
+  assert.equal((await readFile(order, 'utf8')), 'manager-exited-first')
+  await until(() => Promise.resolve(legacyManager.exitCode), value => value !== null)
+  await assert.rejects(() => readFile(join(lock, 'pid.json')), error => error.code === 'ENOENT')
+  assert.equal(migrated.jobs.length, 1)
+  assert.equal(migrated.jobs[0].id, oldJob.id)
+  assert.equal(migrated.jobs[0].status, 'completed')
+  assert.equal(migrated.maxConcurrent, 2)
+  assert.doesNotThrow(() => process.kill(scanPid, 0))
+  const database = new DatabaseSync(databasePath, { readOnly: true })
+  assert.equal(database.prepare('PRAGMA quick_check').get().quick_check, 'ok')
+  assert.equal(database.prepare('SELECT count(*) AS count FROM jobs').get().count, 1)
+  database.close()
 })
 
 test('state directory cannot escape through a symlink', async t => {

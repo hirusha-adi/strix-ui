@@ -99,3 +99,14 @@ export async function writeQueueStore(path, state) {
     } catch (error) { db.exec('ROLLBACK'); throw error }
   } finally { db.close() }
 }
+
+export async function hasPendingQueueJobs(path) {
+  let info
+  try { info = await lstat(path) }
+  catch (error) { if (error.code === 'ENOENT') return false; throw error }
+  if (!info.isFile() || info.isSymbolicLink()) throw invalid('Queue database path must be a regular file.')
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    return !!db.prepare("SELECT 1 FROM jobs WHERE json_extract(payload, '$.status') IN ('queued', 'starting', 'running') LIMIT 1").get()
+  } finally { db.close() }
+}

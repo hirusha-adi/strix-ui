@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { hasPendingQueueJobs, readQueueStore, writeQueueStore } from '../server/queue-db.mjs'
 import { ensureWorker, parseBaseCommand, readQueue, sendCommand } from '../server/worker.mjs'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -26,13 +27,20 @@ async function setup(t) {
   await mkdir(directory)
   const kitty = join(parent, 'kitty')
   const kittyLog = join(parent, 'kitty-launches.log')
+  const kittyArgsLog = join(parent, 'kitty-args.log')
+  const kittyOrderRules = join(parent, 'kitty-order-rules.json')
+  const kittyOrderLog = join(parent, 'kitty-order.log')
   const strix = join(parent, 'strix')
   await writeFile(kitty, [
     '#!/usr/bin/env node',
     "const {spawn}=require('node:child_process')",
     "const fs=require('node:fs')",
-    'fs.appendFileSync(' + JSON.stringify(kittyLog) + ", '1')",
     "const args=process.argv.slice(2)",
+    "const title=args[args.indexOf('--title')+1]",
+    'const rules=fs.existsSync(' + JSON.stringify(kittyOrderRules) + ') ? JSON.parse(fs.readFileSync(' + JSON.stringify(kittyOrderRules) + ",'utf8')) : {}",
+    'fs.appendFileSync(' + JSON.stringify(kittyOrderLog) + ", JSON.stringify({title,ready:(rules[title]||[]).every(path=>fs.existsSync(path))})+'\\n')",
+    'fs.appendFileSync(' + JSON.stringify(kittyLog) + ", '1')",
+    'fs.appendFileSync(' + JSON.stringify(kittyArgsLog) + ", JSON.stringify(args)+'\\n')",
     "const cwd=args[args.indexOf('--directory')+1]",
     "const at=args.findIndex(x=>x===process.execPath)",
     "const child=spawn(process.execPath,args.slice(at+1),{cwd,env:process.env,detached:true,stdio:'ignore'})",
@@ -70,7 +78,7 @@ async function setup(t) {
     await wait(600)
     await rm(parent, { recursive: true, force: true })
   })
-  return { directory, parent, kittyLog }
+  return { directory, parent, kittyLog, kittyArgsLog, kittyOrderRules, kittyOrderLog }
 }
 
 test('an external running scan blocks every queued Kitty launch until it finishes', async t => {
@@ -141,6 +149,310 @@ test('a Strix process before its run folder exists also blocks Kitty', async t =
   const finished = await until(() => readQueue(directory), queue => queue.jobs[0].status === 'completed')
   assert.ok(finished.jobs[0].runId)
   assert.equal((await readFile(kittyLog, 'utf8')).length, 1)
+})
+
+test('a completed external scan closes its matching Strix process and releases the queue', async t => {
+  const { directory, parent, kittyLog, kittyOrderRules, kittyOrderLog } = await setup(t)
+  const externalFolder = join(parent, 'external')
+  const externalScript = join(externalFolder, 'strix')
+  const ready = join(externalFolder, 'ready')
+  const closed = join(externalFolder, 'closed')
+  const childScript = join(externalFolder, 'strix-child.js')
+  const childReady = join(externalFolder, 'child-ready')
+  const childClosed = join(externalFolder, 'child-closed')
+  const childPidFile = join(externalFolder, 'child-pid')
+  const unrelatedScript = join(externalFolder, 'unrelated.js')
+  await mkdir(externalFolder)
+  await writeFile(childScript, [
+    "const fs=require('node:fs')",
+    'fs.writeFileSync(' + JSON.stringify(childReady) + ",'ready')",
+    "process.on('SIGTERM',()=>{fs.writeFileSync(" + JSON.stringify(childClosed) + ",'closed');process.exit(0)})",
+    'setInterval(() => {}, 1000)',
+  ].join('\n'))
+  await writeFile(externalScript, [
+    "const fs=require('node:fs')",
+    "const {spawn}=require('node:child_process')",
+    'const dir=' + JSON.stringify(join(directory, 'external-run')),
+    'const ready=' + JSON.stringify(ready),
+    'const closed=' + JSON.stringify(closed),
+    'const child=spawn(process.execPath,[' + JSON.stringify(childScript) + "],{cwd:process.cwd(),stdio:'ignore'})",
+    'fs.writeFileSync(' + JSON.stringify(childPidFile) + ',String(child.pid))',
+    'const started=new Date().toISOString()',
+    'fs.mkdirSync(dir)',
+    "fs.writeFileSync(dir+'/run.json',JSON.stringify({status:'running',start_time:started,targets_info:[{original:'external.test'}]}))",
+    "fs.writeFileSync(ready,'ready')",
+    "process.on('SIGTERM',()=>{fs.writeFileSync(closed,'closed');process.exit(0)})",
+    'setInterval(() => {}, 1000)',
+  ].join('\n'))
+  await writeFile(unrelatedScript, 'setInterval(() => {}, 1000)\n')
+  const external = spawn(process.execPath, [externalScript, '--target', 'external.test'], {
+    cwd: parent, stdio: 'ignore',
+  })
+  const unrelated = spawn(process.execPath, [unrelatedScript], { cwd: parent, stdio: 'ignore' })
+  t.after(async () => {
+    if (external.exitCode === null && external.signalCode === null) external.kill('SIGKILL')
+    if (unrelated.exitCode === null && unrelated.signalCode === null) unrelated.kill('SIGTERM')
+    const childPid = Number(await readFile(childPidFile, 'utf8').catch(() => '0'))
+    if (childPid) {
+      const command = await readFile(`/proc/${childPid}/cmdline`, 'utf8').catch(() => '')
+      if (command.includes(childScript)) { try { process.kill(childPid, 'SIGKILL') } catch {} }
+    }
+  })
+  await until(() => readFile(ready, 'utf8').catch(() => ''), value => value === 'ready')
+  await until(() => readFile(childReady, 'utf8').catch(() => ''), value => value === 'ready')
+  await writeFile(kittyOrderRules, JSON.stringify({ 'Strix - queued.test': [closed, childClosed] }))
+  await sendCommand(directory, { type: 'enqueue', targets: ['queued.test'] })
+  await wait(1200)
+  assert.equal((await readQueue(directory)).jobs[0].status, 'queued')
+  await assert.rejects(() => readFile(kittyLog), error => error.code === 'ENOENT')
+  const started = JSON.parse(await readFile(join(directory, 'external-run', 'run.json'), 'utf8')).start_time
+  await writeFile(join(directory, 'external-run', 'run.json'), JSON.stringify({
+    status: 'Completed', start_time: started,
+    targets_info: [{ original: 'external.test' }],
+  }))
+  const finished = await until(() => readQueue(directory), queue => queue.jobs[0].status === 'completed')
+  assert.equal((await readFile(closed, 'utf8')), 'closed')
+  assert.equal((await readFile(childClosed, 'utf8')), 'closed')
+  assert.equal((await readFile(kittyLog, 'utf8')).length, 1)
+  const launches = (await readFile(kittyOrderLog, 'utf8')).trim().split('\n').map(JSON.parse)
+  assert.deepEqual(launches, [{ title: 'Strix - queued.test', ready: true }])
+  assert.equal(finished.safety.blocked, false)
+  assert.doesNotThrow(() => process.kill(unrelated.pid, 0))
+})
+
+test('a completed Strix process ignoring SIGTERM is force closed without touching a peer', async t => {
+  const { directory, parent, kittyLog } = await setup(t)
+  const hold = join(parent, 'stubborn-external')
+  await mkdir(hold)
+  const script = join(hold, 'strix')
+  const ready = join(hold, 'ready')
+  const term = join(hold, 'term-received')
+  const peerScript = join(hold, 'peer.js')
+  await writeFile(script, [
+    "const fs=require('node:fs')",
+    'const dir=' + JSON.stringify(join(directory, 'stubborn-run')),
+    'const started=new Date().toISOString()',
+    'fs.mkdirSync(dir)',
+    "fs.writeFileSync(dir+'/run.json',JSON.stringify({status:'running',start_time:started,targets_info:[{original:'stubborn.test'}]}))",
+    'fs.writeFileSync(' + JSON.stringify(ready) + ",'ready')",
+    "process.on('SIGTERM',()=>{fs.writeFileSync(" + JSON.stringify(term) + ",'received')})",
+    'setInterval(() => {}, 1000)',
+  ].join('\n'))
+  await writeFile(peerScript, 'setInterval(() => {}, 1000)\n')
+  const external = spawn(process.execPath, [script, '--target', 'stubborn.test'], {
+    cwd: parent, stdio: 'ignore',
+  })
+  const peer = spawn(process.execPath, [peerScript], { cwd: parent, stdio: 'ignore' })
+  t.after(() => {
+    if (external.exitCode === null && external.signalCode === null) external.kill('SIGKILL')
+    if (peer.exitCode === null && peer.signalCode === null) peer.kill('SIGTERM')
+  })
+  await until(() => readFile(ready, 'utf8').catch(() => ''), value => value === 'ready')
+  await sendCommand(directory, { type: 'enqueue', targets: ['queued.test'] })
+  await wait(700)
+  assert.equal((await readQueue(directory)).jobs[0].status, 'queued')
+  const started = JSON.parse(await readFile(join(directory, 'stubborn-run', 'run.json'), 'utf8')).start_time
+  await writeFile(join(directory, 'stubborn-run', 'run.json'), JSON.stringify({
+    status: 'Completed', start_time: started, targets_info: [{ original: 'stubborn.test' }],
+  }))
+  const finished = await until(() => readQueue(directory), queue => queue.jobs[0].status === 'completed', 14000)
+  assert.equal((await readFile(term, 'utf8')), 'received')
+  assert.equal(external.signalCode, 'SIGKILL')
+  assert.equal((await readFile(kittyLog, 'utf8')).length, 1)
+  assert.doesNotThrow(() => process.kill(peer.pid, 0))
+  assert.equal(finished.safety.blocked, false)
+})
+
+test('worker closes a completed external scan even when no targets are queued', async t => {
+  const { directory, parent, kittyLog } = await setup(t)
+  const hold = join(parent, 'idle-external')
+  await mkdir(hold)
+  const script = join(hold, 'strix')
+  const ready = join(hold, 'ready')
+  const closed = join(hold, 'closed')
+  await writeFile(script, [
+    "const fs=require('node:fs')",
+    'const dir=' + JSON.stringify(join(directory, 'idle-run')),
+    'const started=new Date().toISOString()',
+    'fs.mkdirSync(dir)',
+    "fs.writeFileSync(dir+'/run.json',JSON.stringify({status:'running',start_time:started,targets_info:[{original:'idle.test'}]}))",
+    'fs.writeFileSync(' + JSON.stringify(ready) + ",'ready')",
+    "process.on('SIGTERM',()=>{fs.writeFileSync(" + JSON.stringify(closed) + ",'closed');process.exit(0)})",
+    'setInterval(() => {}, 1000)',
+  ].join('\n'))
+  const external = spawn(process.execPath, [script, '--target', 'idle.test'], {
+    cwd: parent, stdio: 'ignore',
+  })
+  t.after(() => { if (external.exitCode === null && external.signalCode === null) external.kill('SIGKILL') })
+  await until(() => readFile(ready, 'utf8').catch(() => ''), value => value === 'ready')
+  await ensureWorker(directory)
+  const active = await readQueue(directory)
+  assert.equal(active.worker.running, true)
+  assert.deepEqual(active.jobs, [])
+  await wait(700)
+  assert.equal(external.exitCode, null)
+  assert.equal(external.signalCode, null)
+  const started = JSON.parse(await readFile(join(directory, 'idle-run', 'run.json'), 'utf8')).start_time
+  await writeFile(join(directory, 'idle-run', 'run.json'), JSON.stringify({
+    status: 'Completed', start_time: started, targets_info: [{ original: 'idle.test' }],
+  }))
+  await until(() => readFile(closed, 'utf8').catch(() => ''), value => value === 'closed')
+  await until(() => readQueue(directory), queue => !queue.worker.running)
+  await assert.rejects(() => readFile(kittyLog), error => error.code === 'ENOENT')
+})
+
+test('a new same-target Strix process is not mistaken for an older Completed run', async t => {
+  const { directory, parent, kittyLog } = await setup(t)
+  const oldRun = join(directory, 'old-repeat')
+  await mkdir(oldRun)
+  await writeFile(join(oldRun, 'run.json'), JSON.stringify({
+    status: 'Completed', start_time: new Date(Date.now() - 120_000).toISOString(),
+    end_time: new Date(Date.now() - 60_000).toISOString(),
+    targets_info: [{ original: 'repeat.test' }],
+  }))
+  const hold = join(parent, 'new-scan')
+  await mkdir(hold)
+  const script = join(hold, 'strix')
+  const ready = join(hold, 'ready')
+  await writeFile(script, [
+    "const fs=require('node:fs')",
+    'fs.writeFileSync(' + JSON.stringify(ready) + ",'ready')",
+    'setInterval(() => {}, 1000)',
+  ].join('\n'))
+  const external = spawn(process.execPath, [script, '--target', 'repeat.test'], {
+    cwd: parent, stdio: 'ignore',
+  })
+  t.after(() => { if (external.exitCode === null && external.signalCode === null) external.kill('SIGTERM') })
+  await until(() => readFile(ready, 'utf8').catch(() => ''), value => value === 'ready')
+  await sendCommand(directory, { type: 'enqueue', targets: ['queued.test'] })
+  await wait(1300)
+  const blocked = await readQueue(directory)
+  assert.equal(blocked.jobs[0].status, 'queued')
+  assert.equal(blocked.safety.blocked, true)
+  assert.equal(external.exitCode, null)
+  assert.equal(external.signalCode, null)
+  assert.doesNotThrow(() => process.kill(external.pid, 0))
+  await assert.rejects(() => readFile(kittyLog), error => error.code === 'ENOENT')
+  external.kill('SIGTERM')
+  await once(external, 'exit')
+  const finished = await until(() => readQueue(directory), queue => queue.jobs[0].status === 'completed')
+  assert.equal((await readFile(kittyLog, 'utf8')).length, 1)
+  assert.ok(finished.jobs[0].runId)
+})
+
+test('an ambiguous second same-target process is never closed for another run', async t => {
+  const { directory, parent, kittyLog } = await setup(t)
+  const firstFolder = join(parent, 'first-root')
+  const secondFolder = join(parent, 'second-root')
+  await Promise.all([mkdir(firstFolder), mkdir(secondFolder)])
+  const firstScript = join(firstFolder, 'strix')
+  const secondScript = join(secondFolder, 'strix')
+  const firstReady = join(firstFolder, 'ready')
+  const secondReady = join(secondFolder, 'ready')
+  await writeFile(firstScript, [
+    "const fs=require('node:fs')",
+    'const dir=' + JSON.stringify(join(directory, 'repeat-run')),
+    'const started=new Date().toISOString()',
+    'fs.mkdirSync(dir)',
+    "fs.writeFileSync(dir+'/run.json',JSON.stringify({status:'running',start_time:started,targets_info:[{original:'repeat.test'}]}))",
+    'fs.writeFileSync(' + JSON.stringify(firstReady) + ",'ready')",
+    'setInterval(() => {}, 1000)',
+  ].join('\n'))
+  await writeFile(secondScript, [
+    "const fs=require('node:fs')",
+    'fs.writeFileSync(' + JSON.stringify(secondReady) + ",'ready')",
+    'setInterval(() => {}, 1000)',
+  ].join('\n'))
+  const first = spawn(process.execPath, [firstScript, '--target', 'repeat.test'], {
+    cwd: parent, stdio: 'ignore',
+  })
+  let second
+  t.after(() => {
+    for (const child of [first, second]) {
+      if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    }
+  })
+  await until(() => readFile(firstReady, 'utf8').catch(() => ''), value => value === 'ready')
+  await sendCommand(directory, { type: 'enqueue', targets: ['queued.test'] })
+  await wait(3100)
+  second = spawn(process.execPath, [secondScript, '--target', 'repeat.test'], {
+    cwd: parent, stdio: 'ignore',
+  })
+  await until(() => readFile(secondReady, 'utf8').catch(() => ''), value => value === 'ready')
+  // Both independent process births now fall in this run's attribution window.
+  const started = new Date().toISOString()
+  await writeFile(join(directory, 'repeat-run', 'run.json'), JSON.stringify({
+    status: 'Completed', start_time: started, end_time: new Date().toISOString(),
+    targets_info: [{ original: 'repeat.test' }],
+  }))
+  await wait(3500)
+  for (const child of [first, second]) {
+    assert.equal(child.exitCode, null)
+    assert.equal(child.signalCode, null)
+    assert.doesNotThrow(() => process.kill(child.pid, 0))
+  }
+  const blocked = await readQueue(directory)
+  assert.equal(blocked.jobs[0].status, 'queued')
+  await assert.rejects(() => readFile(kittyLog), error => error.code === 'ENOENT')
+  for (const child of [first, second]) {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGTERM')
+      await once(child, 'exit')
+    }
+  }
+  const finished = await until(() => readQueue(directory), queue => queue.jobs[0].status === 'completed')
+  assert.equal((await readFile(kittyLog, 'utf8')).length, 1)
+  assert.ok(finished.jobs[0].runId)
+})
+
+test('a managed scan marked Completed closes its lingering process and starts the next target', async t => {
+  const { directory, parent, kittyLog, kittyArgsLog, kittyOrderRules, kittyOrderLog } = await setup(t)
+  const strix = join(parent, 'strix')
+  const closed = join(parent, 'first-closed')
+  const firstPid = join(parent, 'first-pid')
+  await writeFile(strix, [
+    '#!/usr/bin/env node',
+    "const fs=require('node:fs')",
+    "const path=require('node:path')",
+    'const argv=process.argv.slice(2)',
+    "const target=argv[argv.indexOf('--target')+1]",
+    "const dir=path.join(process.cwd(),'strix_runs',target.replace(/[^a-z0-9]/gi,'-')+'-'+process.pid)",
+    'fs.mkdirSync(dir)',
+    'const started=new Date().toISOString()',
+    "const record=status=>({status,start_time:started,targets_info:[{original:target}]})",
+    "fs.writeFileSync(path.join(dir,'run.json'),JSON.stringify(record('running')))",
+    "if(target==='first.test')fs.writeFileSync(" + JSON.stringify(firstPid) + ',String(process.pid))',
+    "process.on('SIGTERM',()=>{if(target==='first.test')fs.writeFileSync(" + JSON.stringify(closed) + ",'closed');process.exit(0)})",
+    'setTimeout(()=>{',
+    " fs.writeFileSync(path.join(dir,'run.json'),JSON.stringify(record('Completed')))",
+    " if(target!=='first.test')process.exit(2)",
+    '},900)',
+    'setInterval(() => {}, 1000)',
+  ].join('\n'))
+  t.after(async () => {
+    const pid = Number(await readFile(firstPid, 'utf8').catch(() => '0'))
+    if (pid) {
+      const command = await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')
+      if (command.includes(strix)) { try { process.kill(pid, 'SIGKILL') } catch {} }
+    }
+  })
+  await writeFile(kittyOrderRules, JSON.stringify({ 'Strix - second.test': [closed] }))
+  await sendCommand(directory, { type: 'enqueue', targets: ['first.test', 'second.test'] })
+  const first = await until(() => readQueue(directory), queue => queue.jobs[0].status === 'running')
+  assert.equal(first.jobs[1].status, 'queued')
+  const finished = await until(() => readQueue(directory), queue => queue.jobs.every(job => job.status === 'completed'))
+  assert.equal((await readFile(closed, 'utf8')), 'closed')
+  assert.equal((await readFile(kittyLog, 'utf8')).length, 2)
+  const kittyArgs = (await readFile(kittyArgsLog, 'utf8')).trim().split('\n').map(JSON.parse)
+  assert.equal(kittyArgs.length, 2)
+  assert.ok(kittyArgs.every(args => !args.includes('--hold')))
+  const launches = (await readFile(kittyOrderLog, 'utf8')).trim().split('\n').map(JSON.parse)
+  assert.deepEqual(launches, [
+    { title: 'Strix - first.test', ready: true },
+    { title: 'Strix - second.test', ready: true },
+  ])
+  assert.ok(finished.jobs[0].endedAt <= finished.jobs[1].startedAt)
+  assert.ok(finished.jobs.every(job => job.runId))
 })
 
 test('detached manager starts one Kitty scan at a time and links generated run folders', async t => {
@@ -447,4 +759,24 @@ test('manager retires promptly with a large completed job history', async t => {
   assert.equal(database.prepare('PRAGMA quick_check').get().quick_check, 'ok')
   assert.equal(database.prepare('SELECT count(*) AS count FROM jobs').get().count, jobs.length)
   database.close()
+})
+
+test('SQLite pending-job probe recognizes queued and active jobs without creating a database', async t => {
+  const parent = await mkdtemp(join(tmpdir(), 'strix-pending-'))
+  t.after(() => rm(parent, { recursive: true, force: true }))
+  const database = join(parent, '.strix-ui-queue.sqlite')
+  assert.equal(await hasPendingQueueJobs(database), false)
+  const state = await readQueueStore(database, join(parent, 'missing-legacy.json'))
+  const job = { id: 'probe', status: 'completed' }
+  state.jobs = [job]
+  await writeQueueStore(database, state)
+  assert.equal(await hasPendingQueueJobs(database), false)
+  for (const status of ['queued', 'starting', 'running']) {
+    job.status = status
+    await writeQueueStore(database, state)
+    assert.equal(await hasPendingQueueJobs(database), true)
+  }
+  job.status = 'failed'
+  await writeQueueStore(database, state)
+  assert.equal(await hasPendingQueueJobs(database), false)
 })

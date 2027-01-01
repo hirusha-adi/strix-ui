@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { access, lstat, mkdir, readFile, readlink, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
@@ -103,9 +103,11 @@ const terminalRunStates = new Set([
 ])
 const runSafetyCache = new Map()
 
-function runTarget(record) {
+function runTargets(record) {
   const targets = Array.isArray(record?.targets_info) ? record.targets_info : []
-  return targets.map(target => target?.original || target?.details?.target_url).find(Boolean) || ''
+  return targets.map(target => typeof target === 'string' ? target :
+    target?.original || target?.details?.target_url)
+    .filter(target => typeof target === 'string' && !!target)
 }
 
 async function inspectRun(directory, name) {
@@ -116,20 +118,30 @@ async function inspectRun(directory, name) {
     if (error.code !== 'ENOENT') throw error
     const folder = await lstat(join(directory, name))
     return Date.now() - folder.mtimeMs < 60_000 ?
-      { id: name, target: name, status: 'starting' } : null
+      { id: name, target: name, status: 'starting', active: true, startedAt: NaN, endedAt: NaN } : null
   }
   if (!info.isFile() || info.isSymbolicLink()) throw failure('Run metadata is not a regular file.', 422)
   const cached = runSafetyCache.get(path)
-  if (cached?.size === info.size && cached?.modified === info.mtimeMs) return cached.active
+  if (cached?.size === info.size && cached?.modified === info.mtimeMs) return cached.run
   const file = await openFile(directory, `${name}/run.json`)
   let record
   try { record = await readIndexJson(file, 'run.json') }
   finally { await file.close() }
-  const status = String(record?.status || 'unknown').toLowerCase()
-  const active = terminalRunStates.has(status) || record?.end_time ? null :
-    { id: name, target: runTarget(record) || name, status }
-  runSafetyCache.set(path, { size: info.size, modified: info.mtimeMs, active })
-  return active
+  const status = String(record?.status || 'unknown').trim().toLowerCase()
+  const recordedEnd = Date.parse(record?.end_time || '')
+  const targets = runTargets(record)
+  const run = {
+    id: name, target: targets[0] || name, targets, status,
+    // Completed is authoritative for queue handoff. An end timestamp alone
+    // does not prove that the scan's recorded status reached completion.
+    active: !terminalRunStates.has(status),
+    startedAt: Date.parse(record?.start_time || ''),
+    // Some Strix revisions set Completed before recording end_time. The
+    // metadata write itself supplies a conservative cutoff for attribution.
+    endedAt: Number.isFinite(recordedEnd) ? recordedEnd : status === 'completed' ? info.mtimeMs : NaN,
+  }
+  runSafetyCache.set(path, { size: info.size, modified: info.mtimeMs, run })
+  return run
 }
 
 function strixTarget(args) {
@@ -144,25 +156,194 @@ function strixCommand(args, comm) {
   return args.some((arg, index) => arg === '-m' && /^strix(?:\.|$)/.test(args[index + 1] || ''))
 }
 
-async function runningStrixProcesses(directory, knownTargets) {
+let clockInfo
+async function linuxClock() {
+  if (clockInfo !== undefined) return clockInfo
+  try {
+    const ticks = Number(execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8', timeout: 2000 }).trim())
+    const boot = Number((await readFile('/proc/stat', 'utf8')).match(/^btime (\d+)$/m)?.[1])
+    clockInfo = ticks > 0 && Number.isFinite(boot) ? { ticks, boot } : null
+  } catch { clockInfo = null }
+  return clockInfo
+}
+
+async function processInfo(pid, cwd) {
+  if (process.platform !== 'linux') return null
+  const folder = '/proc/' + pid
+  try {
+    const [command, comm, detail, folderInfo, working, clock] = await Promise.all([
+      readFile(folder + '/cmdline', 'utf8'), readFile(folder + '/comm', 'utf8'),
+      readFile(folder + '/stat', 'utf8'), stat(folder),
+      cwd === undefined ? readlink(folder + '/cwd').catch(() => '') : cwd,
+      linuxClock(),
+    ])
+    // `comm` may contain spaces or parentheses, so parse fields after its
+    // final closing parenthesis. Field 22 is the immutable process start tick.
+    const fields = detail.slice(detail.lastIndexOf(')') + 2).trim().split(/\s+/)
+    const startedTick = fields[19]
+    if (!startedTick || !/^\d+$/.test(startedTick)) return null
+    return {
+      pid, ppid: Number(fields[1]), state: fields[0], startedTick,
+      startedAt: clock ? (clock.boot + Number(startedTick) / clock.ticks) * 1000 : NaN,
+      folderModifiedAt: folderInfo.mtimeMs,
+      cwd: working, comm: comm.trim(),
+      args: command.split('\0').filter(Boolean),
+    }
+  } catch { return null }
+}
+
+async function localStrixProcesses(directory) {
   if (process.platform !== 'linux') return []
   const parent = dirname(directory)
   const entries = await readdir('/proc', { withFileTypes: true })
-  const active = []
-  const seen = new Set(knownTargets)
+  const processes = []
   for (const entry of entries) {
     if (!/^\d+$/.test(entry.name)) continue
-    const folder = '/proc/' + entry.name
-    const cwd = await readlink(folder + '/cwd').catch(() => '')
+    const cwd = await readlink('/proc/' + entry.name + '/cwd').catch(() => '')
     if (cwd !== parent && cwd !== directory) continue
-    const [command, comm] = await Promise.all([
-      readFile(folder + '/cmdline', 'utf8').catch(() => ''),
-      readFile(folder + '/comm', 'utf8').catch(() => ''),
-    ])
-    const args = command.split('\0').filter(Boolean)
-    if (!strixCommand(args, comm.trim())) continue
-    if (comm.trim() === 'strix-tui' && knownTargets.size) continue
-    const target = strixTarget(args) || `Strix process ${entry.name}`
+    const process = await processInfo(Number(entry.name), cwd)
+    if (process && process.state !== 'Z' && strixCommand(process.args, process.comm)) processes.push(process)
+  }
+  return processes
+}
+
+export async function hasLocalStrixProcess(directory) {
+  return (await localStrixProcesses(directory)).length > 0
+}
+
+function sameProcess(left, right) {
+  return left.pid === right.pid && left.startedTick === right.startedTick
+}
+
+async function childPids(pid) {
+  const tasks = await readdir('/proc/' + pid + '/task').catch(() => [])
+  const children = new Set()
+  for (const task of tasks) {
+    if (!/^\d+$/.test(task)) continue
+    const content = await readFile(`/proc/${pid}/task/${task}/children`, 'utf8').catch(() => '')
+    for (const value of content.trim().split(/\s+/)) if (/^\d+$/.test(value)) children.add(Number(value))
+  }
+  return [...children]
+}
+
+async function processTree(root) {
+  const tree = [root]
+  const seen = new Set([root.pid])
+  for (let index = 0; index < tree.length && tree.length < 256; index++) {
+    const parent = tree[index]
+    for (const pid of await childPids(parent.pid)) {
+      if (seen.has(pid)) continue
+      seen.add(pid)
+      const child = await processInfo(pid)
+      if (child && child.ppid === parent.pid && child.state !== 'Z' &&
+          child.startedAt >= root.startedAt - 1000) tree.push(child)
+    }
+  }
+  if (tree.length >= 256) throw failure('Scan process tree is too large to close safely.', 503)
+  return tree
+}
+
+async function signalKnownProcess(expected, signal) {
+  if (expected.pid === process.pid) return false
+  const current = await processInfo(expected.pid)
+  if (!current || !sameProcess(expected, current) || current.state === 'Z') return false
+  try { process.kill(expected.pid, signal); return true }
+  catch (error) { if (error.code === 'ESRCH') return false; throw error }
+}
+
+async function closeProcessTree(root, closing) {
+  const current = await processInfo(root.pid)
+  if (!current || !sameProcess(root, current)) return
+  // Capture the parent chain before signalling its root. Never signal a shell,
+  // a process group, or another PID merely because it shares a target or cwd.
+  const tree = await processTree(current)
+  for (const process of tree.reverse()) {
+    if (closing.has(process.pid)) continue
+    if (await signalKnownProcess(process, 'SIGTERM')) {
+      closing.set(process.pid, { ...process, sentAt: Date.now(), forced: false })
+    }
+  }
+}
+
+async function hasMatchingAncestor(process, candidates) {
+  let parentPid = process.ppid
+  const seen = new Set([process.pid])
+  for (let depth = 0; parentPid > 1 && depth < 32 && !seen.has(parentPid); depth++) {
+    seen.add(parentPid)
+    const parent = await processInfo(parentPid)
+    if (!parent) return false
+    const candidate = candidates.get(parentPid)
+    if (candidate && sameProcess(candidate, parent)) return true
+    parentPid = parent.ppid
+  }
+  return false
+}
+
+async function advanceClosures(closing) {
+  for (const [pid, process] of closing) {
+    const current = await processInfo(pid)
+    if (!current || !sameProcess(process, current) || current.state === 'Z') {
+      closing.delete(pid)
+    } else if (!process.forced && Date.now() - process.sentAt >= 3000) {
+      await signalKnownProcess(process, 'SIGKILL')
+      process.forced = true
+    }
+  }
+  return closing.size > 0
+}
+
+async function closeCompletedScans(directory, closing) {
+  await advanceClosures(closing)
+  const processes = await localStrixProcesses(directory)
+  if (!processes.length) return { closing: closing.size > 0, local: false }
+  const runs = []
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+    try {
+      const run = await inspectRun(directory, entry.name)
+      if (run) runs.push(run)
+    } catch {
+      // An incomplete run.json never grants permission to terminate a PID.
+    }
+  }
+  const activeTargets = new Set(runs.filter(run => run.active).flatMap(run => run.targets))
+  const completed = runs.filter(run => run.status === 'completed' &&
+    Number.isFinite(run.startedAt) && Number.isFinite(run.endedAt))
+  const candidates = new Map()
+  for (const process of processes) {
+    const target = strixTarget(process.args)
+    if (!target || activeTargets.has(target) || !Number.isFinite(process.startedAt)) continue
+    // /proc/stat btime has second precision. Require the independent proc
+    // directory timestamp to agree and to predate the Completed write, so a
+    // new same-target process born just afterwards cannot be terminated.
+    if (!Number.isFinite(process.folderModifiedAt) ||
+        Math.abs(process.folderModifiedAt - process.startedAt) > 5000) continue
+    const birth = Math.max(process.startedAt, process.folderModifiedAt)
+    const matches = completed.filter(run => run.targets.includes(target) &&
+      birth >= run.startedAt - 30_000 &&
+      birth <= Math.min(run.startedAt + 1000, run.endedAt))
+    if (matches.length !== 1) continue
+    const group = candidates.get(matches[0].id) || []
+    group.push(process)
+    candidates.set(matches[0].id, group)
+  }
+  for (const group of candidates.values()) {
+    const byPid = new Map(group.map(process => [process.pid, process]))
+    const roots = []
+    for (const process of group) if (!(await hasMatchingAncestor(process, byPid))) roots.push(process)
+    // Multiple independent roots could represent a newer scan of the same
+    // target without its own run folder yet. Never guess which one to close.
+    if (roots.length === 1 && !closing.has(roots[0].pid)) await closeProcessTree(roots[0], closing)
+  }
+  return { closing: closing.size > 0, local: processes.length > 0 }
+}
+
+async function runningStrixProcesses(directory, knownTargets) {
+  const active = []
+  const seen = new Set(knownTargets)
+  for (const process of await localStrixProcesses(directory)) {
+    if (process.comm === 'strix-tui' && knownTargets.size) continue
+    const target = strixTarget(process.args) || `Strix process ${process.pid}`
     if (seen.has(target)) continue
     seen.add(target)
     active.push({ id: '', target, status: 'running' })
@@ -178,8 +359,11 @@ export async function scanSafety(directory, state) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue
       try {
-        const active = await inspectRun(directory, entry.name)
-        if (active) { activeRuns.push(active); knownTargets.add(active.target) }
+        const run = await inspectRun(directory, entry.name)
+        if (run?.active) {
+          activeRuns.push({ id: run.id, target: run.target, status: run.status })
+          knownTargets.add(run.target)
+        }
       } catch {
         reason = 'Could not verify all scan statuses in strix_runs.'
       }
@@ -439,6 +623,9 @@ async function runJob(directory, id) {
   const began = { pid: process.pid, strixPid: child.pid, startedAt: now() }
   await atomicJSON(runtimePath, began)
   let scanning = false
+  let observing = false
+  let completionTask = null
+  let completionError = null
   const findRun = async () => {
     if (runId || scanning) return
     scanning = true
@@ -450,22 +637,54 @@ async function runJob(directory, id) {
       }
     } finally { scanning = false }
   }
-  const watcher = setInterval(() => { findRun().catch(() => {}) }, 400)
+  const closeCompletedChild = async () => {
+    if (!alive(child.pid)) return
+    const closing = new Map()
+    const root = await processInfo(child.pid)
+    if (!root) throw failure('Could not verify the scan process tree for shutdown.', 503)
+    await closeProcessTree(root, closing)
+    if (alive(child.pid) && !closing.has(child.pid)) {
+      throw failure('Could not signal the verified scan process for shutdown.', 503)
+    }
+    while (true) {
+      const pending = await advanceClosures(closing)
+      if (!alive(child.pid) && !pending) break
+      await wait(100)
+    }
+  }
+  const observe = async () => {
+    if (observing || completionTask) return
+    observing = true
+    try {
+      await findRun()
+      if (!runId) return
+      const run = await inspectRun(directory, runId).catch(() => null)
+      if (run?.status === 'completed') {
+        completionTask = closeCompletedChild().catch(error => { completionError = error })
+      }
+    } finally { observing = false }
+  }
+  const watcher = setInterval(() => { observe().catch(() => {}) }, 400)
   const outcome = await new Promise(resolve => {
     child.once('error', error => resolve({ exitCode: 1, error: error.message }))
     child.once('exit', (code, signal) => resolve({ exitCode: code ?? 1, error: signal ? 'Strix received ' + signal : null }))
   })
   clearInterval(watcher)
-  if (!runId) await findRun().catch(() => {})
-  let recordedStatus = null
-  if (runId) {
-    const record = await readJSON(join(directory, runId, 'run.json'), null).catch(() => null)
-    recordedStatus = record?.status ?? null
+  if (completionTask) await completionTask
+  if (completionError) {
+    // Keep the runner alive so the manager cannot start another target while
+    // closure of this scan's process tree is uncertain.
+    await atomicJSON(runtimePath, { ...began, runId, closeError: completionError.message })
+    await new Promise(() => { setInterval(() => {}, 60_000) })
   }
+  if (!runId) await findRun().catch(() => {})
+  const recordedStatus = runId ? (await inspectRun(directory, runId).catch(() => null))?.status ?? null : null
+  const completed = recordedStatus === 'completed' || !!completionTask
   await atomicJSON(runtimePath, {
-    ...began, runId, recordedStatus, endedAt: now(), ...outcome,
+    ...began, runId, recordedStatus, endedAt: now(),
+    ...(completed ? { exitCode: 2, error: null } : outcome),
   })
-  process.exitCode = outcome.exitCode === 2 ? 0 : outcome.exitCode
+  process.exitCode = completed || outcome.exitCode === 2 ? 0 : outcome.exitCode
 }
 async function reconcile(directory, state) {
   const p = layout(directory)
@@ -478,12 +697,17 @@ async function reconcile(directory, state) {
       job.runId = runtime.runId
       changed = true
     }
+    if (runtime?.closeError && job.error !== `Could not close completed scan: ${runtime.closeError}`) {
+      job.error = `Could not close completed scan: ${runtime.closeError}`
+      changed = true
+    }
     if (runtime?.endedAt) {
       job.endedAt = runtime.endedAt
       job.exitCode = runtime.exitCode
       const reported = String(runtime.recordedStatus || '').toLowerCase()
       const failed = ['failed', 'error', 'stopped', 'aborted', 'cancelled', 'canceled'].includes(reported)
-      job.status = failed || ![0, 2].includes(runtime.exitCode) ? 'failed' : 'completed'
+      job.status = reported === 'completed' ? 'completed' :
+        failed || ![0, 2].includes(runtime.exitCode) ? 'failed' : 'completed'
       job.error = runtime.error || (job.status === 'failed' ? 'Strix ended with status ' + (reported || runtime.exitCode) : null)
       changed = true
       continue
@@ -552,7 +776,7 @@ async function launch(directory, state) {
     const title = 'Strix - ' + job.target.slice(0, 85)
     try {
       const kitty = spawn(kittyBinaryPath, [
-        '--detach', '--hold', '--directory', dirname(directory), '--title', title,
+        '--detach', '--directory', dirname(directory), '--title', title,
         process.execPath, script, '--run-job', directory, job.id,
       ], {
         cwd: dirname(directory), detached: true, stdio: 'ignore',
@@ -594,14 +818,21 @@ async function manage(directory) {
     // This process is the only queue writer. Keep its state in memory rather
     // than parsing the full job history on every poll.
     const state = p.state
+    const closing = new Map()
     while (!stopping) {
       await drainCommands(directory, state)
       await reconcile(directory, state)
-      const blocked = await launch(directory, state)
+      // A detached manager also supervises local Strix processes until their
+      // run metadata reaches Completed. Browsing/API reads remain read-only.
+      const cleanup = await closeCompletedScans(directory, closing)
+      // A descendant can change cwd or command line during shutdown. Keep
+      // the handoff closed until every PID in the verified tree is gone.
+      const blocked = cleanup.closing ? true : await launch(directory, state)
       // Retire the worker when there is no work. A later command starts a new
       // manager, so completed histories do not keep a Node process alive.
-      if (!state.jobs.some(job => ['queued', 'starting', 'running'].includes(job.status))) break
-      await wait(blocked ? 2500 : 450)
+      if (!state.jobs.some(job => ['queued', 'starting', 'running'].includes(job.status)) &&
+          !cleanup.closing && !cleanup.local) break
+      await wait(cleanup.closing ? 250 : blocked || cleanup.local ? 2500 : 450)
     }
   } finally {
     if (await lockPid(p) === process.pid) await rm(p.lock, { recursive: true, force: true })

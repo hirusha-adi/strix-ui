@@ -146,7 +146,7 @@ test('HTTP launch API keeps draining the queue after the server closes', async t
   assert.equal(launches.length, 2)
   for (const args of launches) {
     assert.ok(args.includes('--detach'))
-    assert.ok(args.includes('--hold'))
+    assert.ok(!args.includes('--hold'))
     assert.equal(args[args.indexOf('--directory') + 1], parent)
   }
 

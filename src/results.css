@@ -10,9 +10,14 @@
 .run-nav [aria-current]::after { inset: auto 0 0; }
 .run-nav a { font-size: 13.5px; white-space: nowrap; }
 .run-nav small { background: var(--surface); padding: 1px 6px; border-radius: 5px; font-size: 11px; }
+.run-nav-hint { display: none; }
+.run-nav::-webkit-scrollbar { height: 4px; }
+.run-nav::-webkit-scrollbar-thumb { background: #555; border-radius: 4px; }
+.run-nav { scrollbar-width: thin; scrollbar-color: #555 transparent; }
 .findings-table .finding-link { width: 100%; min-width: 0; overflow-wrap: anywhere; }
 .findings-toolbar { flex-wrap: wrap; }
 .findings-toolbar .search-field { width: min(100%, 350px); margin-right: 0; }
+.findings-mobile-sort { display: none; }
 .finding-date { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .finding-date input { width: 145px; min-height: 38px; color: var(--text); background: var(--panel); border: 1px solid var(--border); font-size: 12px; }
 .finding-date input:focus { border-color: var(--accent); box-shadow: none; }
@@ -51,24 +56,47 @@
 }
 @media (max-width: 760px) {
   .findings-toolbar .search-field { width: 100%; }
-  .findings-table .date-col, .findings-table .go-col { display: none; }
-  .findings-table { font-size: 12.5px; }
-  .findings-table .severity-tag { font-size: 10px; padding: 3px 6px; }
-  .score { font-size: 12px; }
-  .run-nav { justify-content: start; gap: 20px; }
-  .run-nav a { font-size: 13px; }
+  .findings-mobile-sort { display: flex; align-items: stretch; gap: 8px; margin: -2px 0 14px; }
+  .findings-mobile-sort .filter { min-width: 0; flex: 1; }
+  .findings-mobile-sort .action { gap: 6px; }
+  .findings-table thead { display: none; }
+  .findings-table tbody { display: block; }
+  .findings-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    gap: 9px 12px; padding: 15px 16px; border-bottom: 1px solid var(--border); }
+  .findings-table tbody tr:last-child { border-bottom: 0; }
+  .findings-table tbody tr > td { display: block; min-width: 0; padding: 0; border: 0; box-shadow: none; }
+  .findings-table tbody tr > td:first-child { grid-area: 1 / 1; }
+  .findings-table tbody tr > .finding-link { grid-area: 2 / 1 / 3 / -1; font-size: 14px; line-height: 1.45; }
+  .findings-table .finding-link a { display: block; }
+  .findings-table .finding-link small { font-size: 11px; line-height: 1.6; margin-top: 6px; }
+  .findings-table tbody tr > .score { grid-area: 1 / 2; justify-self: end; font-size: 12px; color: var(--muted); }
+  .findings-table .score::before { content: 'CVSS '; color: var(--muted); }
+  .findings-table tbody tr > .date-col { grid-area: 3 / 1 / 4 / -1; color: var(--muted); font-size: 12px; }
+  .findings-table .date-col::before { content: 'Found '; margin-right: 5px; }
+  .findings-table .date-col time { display: inline; font-size: 12px; }
+  .findings-table .date-col time span { display: inline; margin-left: 5px; }
+  .findings-table tbody tr > :is(.origin-col,.go-col) { display: none; }
+  .findings-table .severity-tag { font-size: 11px; padding: 4px 8px; }
+  .run-nav { justify-content: start; gap: 4px; height: 54px; }
+  .run-nav a { flex: 0 0 auto; min-height: 44px; padding-inline: 9px; font-size: 12.5px; }
+  .run-nav-hint { display: flex; align-items: center; justify-content: flex-end; gap: 4px;
+    margin: -18px 0 18px; color: var(--muted); font-size: 11px; }
   .run-meta { font-size: 12px; }
   .report-entry { padding: 16px; flex-wrap: wrap; gap: 12px; }
-  .report-entry > span { display: none; }
+  .report-entry > span, .report-entry time { display: block; margin-right: 0; }
   .report-entry .run-label { flex-basis: 100%; }
+  .report-entry > .action:not(.square) { flex: 1; }
   .document-view > .prose { padding: 22px; }
   .prose h1:first-child { font-size: 22px; }
   .doc-toolbar { flex-wrap: wrap; }
+  .doc-toolbar a:first-child { min-width: 0; flex: 1; }
 }
 .reader { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; }
 .reader .document-view { grid-column: 2; }
 .reader .outline { position: sticky; top: 20px; max-height: calc(100dvh - 40px); overflow-y: auto; padding: 12px; gap: 2px; }
 .outline strong { margin: 5px 10px 9px; font-size: 13.5px; }
+.outline-toggle { display: none; }
+.outline-items { display: grid; gap: 2px; }
 .outline button { text-align: left; font-size: 12.5px; color: var(--muted); border-radius: 5px; padding: 8px 10px; }
 .outline button:hover { color: var(--text); }
 .outline [aria-current] { color: var(--accent); background: #222; }
@@ -100,18 +128,27 @@
 }
 @media (max-width: 860px) {
   .reader { display: block; }
-  .reader .outline { display: none; }
+  .reader .outline { position: static; max-height: none; overflow: visible; padding: 7px; margin-bottom: 14px; }
+  .outline strong { display: none; }
+  .outline-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%;
+    min-height: 44px; padding: 7px 12px; color: var(--text); font-size: 13px; text-align: left; }
+  .outline-toggle svg { color: var(--muted); transition: transform .15s; }
+  .outline-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+  .outline-items { max-height: 45dvh; overflow-y: auto; padding-top: 4px; }
+  .outline-items[data-open=false] { display: none; }
+  .outline-items button { min-height: 40px; }
   .document-view > .prose, .finding-meta, .revision-history { padding-inline: 20px; }
   .finding-meta time { margin: 0; }
 }
 @media (max-width: 640px) {
-  .run-nav { justify-content: space-between; gap: 6px; }
-  .run-nav svg, .run-nav small { display: none; }
-  .run-nav a { font-size: 12px; }
+  .main-nav.run-nav { justify-content: flex-start; gap: 3px; }
+  .main-nav.run-nav svg { display: block; width: 15px; }
+  .main-nav.run-nav small { display: inline; }
+  .main-nav.run-nav a { font-size: 12px; }
   .run-meta { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; }
   .run-meta > :not(:last-child)::after { display: none; }
   .detail-heading { gap: 9px; }
   .detail-heading h1 { font-size: 22px; }
   .detail-heading .run-status { font-size: 11px; }
 }
-@media (max-width: 360px) { .run-nav a { font-size: 11px; } }
+@media (max-width: 360px) { .main-nav.run-nav a { font-size: 11.5px; } }

@@ -1,6 +1,6 @@
-import { type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Activity as ActivityIcon, ArrowLeft, ChartNoAxesCombined, ChevronRight, Download, FileText, FolderOpen, GitCompareArrows, Globe, ShieldAlert, Terminal, TriangleAlert,
+  Activity as ActivityIcon, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChartNoAxesCombined, ChevronRight, Download, FileText, FolderOpen, GitCompareArrows, Globe, ShieldAlert, Terminal, TriangleAlert,
 } from 'lucide-react'
 import {
   duration, fileUrl, formatSize, hasFile, runHref, severities, target, titleCase,
@@ -70,6 +70,15 @@ export function Findings({ runs, route, scope }: ListProps & { scope?: Run }) {
       <label className="finding-date">To <input type="date" className="form-control" aria-label="Findings to date"
         value={before} min={after || undefined} onChange={event => update({ before: event.target.value })} /></label>
     </div>
+    <div className="findings-mobile-sort" aria-label="Finding sort controls">
+      <Filter label="Sort findings" value={sort}
+        options={[["severity", "Severity"], ["title", "Title"], ["cvss", "CVSS"], ["date", "Found date"]]}
+        onChange={value => update({ sort: value })} />
+      <button className="action" type="button" aria-label={`Sort direction: ${dir === 1 ? 'ascending' : 'descending'}`}
+        onClick={() => update({ order: dir === 1 ? 'desc' : 'asc' })}>
+        {dir === 1 ? <ArrowUp size={16} /> : <ArrowDown size={16} />}{dir === 1 ? 'Ascending' : 'Descending'}
+      </button>
+    </div>
     {!visible.length ? <Empty title={items.length ? 'No matching findings' : 'No findings recorded'}>
       {items.length > 0 && <button className="action" onClick={() => update({ severity: '', q: '', run: '',
         cwe: '', confidence: '', effort: '', after: '', before: '' })}>Clear filters</button>}
@@ -138,6 +147,24 @@ export function RunDetail({ run, runs = [run], route, refresh }: {
   run: Run; runs?: Run[]; route: Route; refresh: ReactNode
 }) {
   const tab = route.parts[2] || (run.status === 'running' ? 'logs' : 'findings')
+  const navRef = useRef<HTMLElement>(null)
+  const [navOverflow, setNavOverflow] = useState(false)
+  useEffect(() => {
+    const nav = navRef.current
+    if (!nav) return
+    const reveal = () => {
+      const overflow = nav.scrollWidth > nav.clientWidth + 1
+      setNavOverflow(overflow)
+      const active = nav.querySelector<HTMLElement>('[aria-current="page"]')
+      if (!overflow || !active) return
+      const navBox = nav.getBoundingClientRect()
+      const activeBox = active.getBoundingClientRect()
+      nav.scrollLeft += activeBox.left - navBox.left - (nav.clientWidth - activeBox.width) / 2
+    }
+    reveal()
+    window.addEventListener('resize', reveal)
+    return () => window.removeEventListener('resize', reveal)
+  }, [tab])
   const sub = route.parts[3]
   const previous = new URLSearchParams(route.params)
   const from = previous.get('from')
@@ -181,11 +208,12 @@ export function RunDetail({ run, runs = [run], route, refresh }: {
       <code>{run.id}</code><span>{titleCase(run.mode)} scan</span><Stamp time={run.startTime} /><span>{duration(run)}</span>
     </div>
     {run.warnings.map((message, i) => <div className="warning-line" key={i}>{message}</div>)}
-    <nav className="main-nav run-nav" aria-label="Run sections">
+    <nav className="main-nav run-nav" aria-label="Run sections" ref={navRef}>
       {tabs.map(({ id, name, icon: Icon, count }) => <a key={id} aria-current={tab === id ? 'page' : undefined} href={tabHref(id)}>
         <Icon size={16} />{name}{count !== undefined && <small>{count}</small>}
       </a>)}
     </nav>
+    {navOverflow && <p className="run-nav-hint">Swipe to browse sections <ArrowRight size={13} /></p>}
     {tab === 'files' ? <Files run={run} path={sub} /> :
       tab === 'logs' ? <Logs run={run} /> :
       tab === 'report' ? <Report run={run} /> :

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ArrowUp, Download, FileText } from 'lucide-react'
+import { ArrowUp, ChevronDown, Download, FileText } from 'lucide-react'
 import {
   displayValue, fileUrl, hasFile, parseJSON, record, runHref, titleCase, useText,
   type Finding, type RecordData, type Run,
@@ -11,6 +11,7 @@ const findingsPath = 'vulnerabilities.json'
 
 function Outline({ article }: { article: HTMLElement }) {
   const [active, setActive] = useState(0)
+  const [mobileOpen, setMobileOpen] = useState(false)
   const sections = useMemo(() => Array.from(article.querySelectorAll<HTMLElement>('.prose h1,.prose h2')), [article])
   useEffect(() => {
     if (!sections.length) return
@@ -22,12 +23,16 @@ function Outline({ article }: { article: HTMLElement }) {
   if (!sections.length) return null
   return <nav className="card outline" aria-label="On this page">
     <strong>On this page</strong>
-    {sections.map((heading, i) =>
-      <button key={i} aria-current={active === i ? 'location' : undefined}
-        onClick={() => heading.scrollIntoView({ block: 'start' })}>
-        {i === 0 && heading.tagName === 'H1' ? 'Overview' : heading.textContent}
-      </button>)}
-    <button className="return-top" onClick={() => window.scrollTo(0, 0)}><ArrowUp size={14} />Back to top</button>
+    <button className="outline-toggle" type="button" aria-expanded={mobileOpen}
+      onClick={() => setMobileOpen(!mobileOpen)}>On this page <ChevronDown size={16} /></button>
+    <div className="outline-items" data-open={mobileOpen}>
+      {sections.map((heading, i) =>
+        <button key={i} aria-current={active === i ? 'location' : undefined}
+          onClick={() => { heading.scrollIntoView({ block: 'start' }); setMobileOpen(false) }}>
+          {i === 0 && heading.tagName === 'H1' ? 'Overview' : heading.textContent}
+        </button>)}
+      <button className="return-top" onClick={() => { window.scrollTo(0, 0); setMobileOpen(false) }}><ArrowUp size={14} />Back to top</button>
+    </div>
   </nav>
 }
 

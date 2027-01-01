@@ -59,10 +59,13 @@
   .coverage .filter span { max-width: none; }
   .cov-list > .cov-columns { display: none; }
   .cov-list details:first-of-type { border: 0; }
-  .cov-list[data-gaps] summary.cov-columns { grid-template-columns: minmax(0, 1fr) 16px; gap: 9px; }
+  .cov-list summary.cov-columns { grid-template-columns: minmax(0, 1fr) 20px; gap: 7px 10px; }
   .cov-surface { font-size: 13px; }
   .cov-list summary svg { grid-area: 1 / 2; }
-  .cov-list time { display: none; }
+  .cov-list summary .severity-tag { grid-area: 2 / 1; }
+  .cov-list summary time { display: block; grid-area: 3 / 1 / 4 / -1; font-size: 11px; }
+  .cov-list summary time span { display: inline; margin-left: 6px; font-size: inherit; }
+  .cov-list[data-gaps=true] summary time { display: none; }
   .cov-details { padding: 12px 16px; }
   .cov-details div { grid-template-columns: minmax(0, 1fr); gap: 3px; }
 }

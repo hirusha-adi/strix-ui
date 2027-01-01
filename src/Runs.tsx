@@ -8,6 +8,7 @@ import {
   type Finding, type Route, type Run,
 } from './model'
 import { Empty, Filter, RunLabel, SearchBox, SeverityBar, SortHead, Stamp, Status, usePage } from './shared'
+import { VulnTrend } from './VulnTrend'
 import './runs.css'
 
 function StatusRing({ runs, statuses }: { runs: Run[]; statuses: string[] }) {
@@ -167,12 +168,13 @@ export function Runs({ runs, route, directory }: { runs: Run[]; route: Route; di
     if (sort === 'findings') return dir * (a.findings.length - b.findings.length)
     if (sort === 'duration') return dir * ((elapsed(a) || 0) - (elapsed(b) || 0))
     if (sort === 'target') return dir * target(a).localeCompare(target(b))
-    return dir * (a.startTime || '').localeCompare(b.startTime || '')
+    return dir * ((a.startTime || '').localeCompare(b.startTime || '') || a.id.localeCompare(b.id))
   })
-  const { visible, footer } = usePage(route, filtered, 'run', grid ? 18 : 20)
+  const { visible, footer } = usePage(route, filtered, 'run', 15)
   if (!runs.length) return <Empty title="No runs yet">Scan folders will appear here as Strix creates them.</Empty>
   return <>
     <Overview runs={runs} route={route} />
+    <VulnTrend runs={runs} />
     <div className="toolbar">
       <SearchBox placeholder="Search runs..." value={query} onChange={q => update({ q })} />
       <Filter label="All statuses" options={[...new Set(runs.map(run => run.status))].map(s => [s,titleCase(s)])}

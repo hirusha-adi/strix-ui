@@ -131,7 +131,7 @@ export function SortHead({ name, route, children, defaultKey = '', className }: 
   </th>
 }
 
-export function usePage<T>(route: Route, items: T[], label: string, limit = 20) {
+export function usePage<T>(route: Route, items: T[], label: string, limit = 15) {
   const count = items.length
   const pages = Math.max(1, Math.ceil(count / limit))
   const page = Math.min(pages, Math.max(1, Math.trunc(Number(route.params.get('page')) || 1)))

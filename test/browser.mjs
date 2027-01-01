@@ -12,13 +12,14 @@ test('browses results and picks up new files in an initially empty directory', a
   const server = createApp(directory)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
+  let browser
   t.after(async () => {
+    await browser?.close()
     await new Promise(resolve => server.close(resolve))
     await rm(directory, { recursive: true, force: true })
   })
   const url = `http://127.0.0.1:${server.address().port}/`
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
-  t.after(() => browser.close())
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
   const page = await browser.newPage()
   page.setDefaultTimeout(5000)
   const errors = []

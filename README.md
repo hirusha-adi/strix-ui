@@ -29,7 +29,7 @@ The concurrency limit applies to scans started by the queue. Scans started elsew
 
 ## Browsing results
 
-- **Scan runs** shows status, duration, scan mode, and severity counts. Filter by date or star a run; filters and page position survive a trip into its details.
+- **Scan runs** shows status, duration, scan mode, and severity counts, plus a severity-stacked timeline of recorded vulnerability detection times across all scans. The graph adapts its time buckets to the date range and identifies findings with no recorded time. Filter by date or star a run; filters and page position survive a trip into its details.
 - **Logs** opens first for a running scan. It follows `strix.log` with wrapping, pause, and jump to latest, and searches the full historical log with level and time filters.
 - **Findings** searches by target, title, ID, endpoint, or CWE; filters by severity, confidence, fix effort, and date; and shows recorded revisions.
 - **Compare** groups repeat scans with the same target set and shows newly observed, changed, and missing findings alongside coverage and cost differences. Missing findings are described as resolved only when both scans have confirmed complete coverage.
@@ -39,6 +39,8 @@ The concurrency limit applies to scans started by the queue. Scans started elsew
 - **Files** previews Markdown, CSV, JSON, SARIF, logs, and agent sessions. It also offers downloads.
 
 Run data refreshes every 15 seconds while the tab is visible. Settings can change the interval. Press `/` to focus a search box. Run status comes from Strix's files. A stale run may still say “Running” if Strix stopped before updating its metadata. New scan shows the queue process state separately.
+
+Run, finding, report, coverage, activity, queue, log-search, and file-table lists show 15 items per page. Recent runs and dated findings appear first by default; filters reset the current page. Live logs and raw file previews keep their continuous scrolling and line paging.
 
 ## Local API
 

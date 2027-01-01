@@ -41,3 +41,5 @@ The app bundles its fonts, icons, and Bootstrap 6 dark theme locally. It renders
 ## Development
 
 `npm ci` runs the build automatically. Run `npm run build` after editing the React and TypeScript source, then reload your browser. Restart the process after server changes. Run `npm test` for the server tests, which use temporary synthetic scan directories.
+
+For the browser test, install Chromium with `npx playwright install chromium` and run `npm run test:browser`. To use an existing Chromium installation, set `CHROMIUM_PATH` to its executable instead. The test runs against the built UI on a temporary port and checks desktop and mobile layouts.

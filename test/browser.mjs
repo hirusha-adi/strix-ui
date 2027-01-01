@@ -1,0 +1,95 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { chromium } from 'playwright'
+import { createApp } from '../server/index.mjs'
+
+test('browses results and picks up new files in an initially empty directory', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'strix-browser-'))
+  const server = createApp(directory)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    await rm(directory, { recursive: true, force: true })
+  })
+  const url = `http://127.0.0.1:${server.address().port}/`
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  const errors = []
+  page.on('pageerror', err => errors.push(err.message))
+  page.on('request', req => {
+    if (!req.url().startsWith(url)) errors.push('External request: ' + req.url())
+  })
+  const button = name => page.getByRole('button', { name, exact: true })
+  const tab = name => page.getByRole('navigation', { name: 'Run sections' }).getByText(name)
+  const text = value => page.getByText(value, { exact: true }).first()
+  const noOverflow = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+
+  await page.goto(url)
+  await text('No runs yet').waitFor()
+  const run = join(directory, 'example #1')
+  await mkdir(join(run, '.state'), { recursive: true })
+  const write = (path, data) => writeFile(join(run, path), typeof data === 'string' ? data : JSON.stringify(data))
+  await write('run.json', {
+    status: 'running', start_time: new Date(), scan_mode: 'deep',
+    targets_info: [{ original: 'example.org' }],
+    scan_results: { executive_summary: 'An embedded summary' },
+  })
+  await write('vulnerabilities.json', [
+    { id: 'vuln-0001', title: 'First finding', severity: 'low', description: 'Example description' },
+    { id: 'vuln-0002', title: 'Second finding', severity: 'high', cvss: 7.4 },
+  ])
+  await write('coverage.json', {
+    entries: [{ surface: 'Example surface', outcome: 'reported' }],
+    gaps: [{ risk_area: 'Example gap', kind: 'needs_follow_up' }],
+  })
+  await write('.state/notes.json', { a: { title: 'First note', content: 'Note text' } })
+  await write('test_objects.csv', 'id,name\n1,"Example, object"\n2,Other')
+  await button('Refresh').click()
+  await text('example.org').waitFor()
+  await button('Grid view').click()
+  await page.locator('.run-tile').click()
+  await text('First finding').waitFor()
+  await page.getByLabel('All severities').selectOption('low')
+  assert.equal(await page.locator('.finding-link').count(), 1)
+  await text('First finding').click()
+  await text('Example description').waitFor()
+  await text('Run findings').click()
+  assert.equal(await page.getByLabel('All severities').inputValue(), 'low')
+
+  await tab('Report').click()
+  await text('An embedded summary').waitFor()
+  await write('penetration_test_report.md',
+    '# Final report\n\n![image](https://example.org/image.jpg)\n\n<script>throw Error()</script>\n\n## Summary')
+  await button('Refresh').click()
+  await text('Final report').waitFor()
+  await button('Summary').click()
+  assert.equal(await page.locator('.prose img, .prose script').count(), 0)
+  await tab('Coverage').click()
+  await text('Example surface').waitFor()
+  await page.getByRole('button', { name: /Gaps/ }).click()
+  await text('Example gap').waitFor()
+  await tab('Activity').click()
+  await text('First note').click()
+  await text('Note text').waitFor()
+
+  await page.setViewportSize({ width: 360, height: 840 })
+  await noOverflow()
+  await tab('Files').click()
+  await page.getByRole('button', { name: /Browse files/ }).click()
+  await text('test_objects.csv').click()
+  await text('Example, object').waitFor()
+  await page.getByPlaceholder('Filter rows').fill('object')
+  await text('Other').waitFor({ state: 'hidden' })
+  await noOverflow()
+  await page.getByRole('navigation', { name: 'Main' }).getByText('Scan runs').click()
+  await text('Total runs').waitFor()
+  await noOverflow()
+  assert.deepEqual(errors, [])
+})

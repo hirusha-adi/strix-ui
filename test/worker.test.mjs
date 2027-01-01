@@ -215,3 +215,34 @@ test('base command parser rejects shell syntax and unfinished quoting', async t 
   }), error => error.status === 422)
   assert.equal((await readQueue(directory)).jobs.length, 0)
 })
+
+test('idle manager exits and a later enqueue starts the queue again', async t => {
+  const { directory } = await setup(t)
+  const settings = await sendCommand(directory, { type: 'settings', maxConcurrent: 2 })
+  assert.equal(settings.maxConcurrent, 2)
+  await until(() => readQueue(directory), queue => !queue.worker.running)
+  const queued = await sendCommand(directory, { type: 'enqueue', targets: ['later.test'] })
+  assert.equal(queued.jobs[0].status, 'queued')
+  const finished = await until(() => readQueue(directory), queue => queue.jobs[0].status === 'completed')
+  assert.equal(finished.jobs[0].target, 'later.test')
+  await until(() => readQueue(directory), queue => !queue.worker.running)
+})
+
+test('manager retires promptly with a large completed job history', async t => {
+  const { directory } = await setup(t)
+  const jobs = Array.from({ length: 3000 }, (_, index) => ({
+    id: String(index), target: 'past-' + index, baseCommand: 'strix -n', status: 'completed',
+    createdAt: '2026-01-01T00:00:00.000Z', startedAt: '2026-01-01T00:00:01.000Z',
+    endedAt: '2026-01-01T00:00:02.000Z', runId: 'past-' + index, error: null, exitCode: 0,
+  }))
+  await mkdir(join(directory, '.strix-ui'))
+  await writeFile(join(directory, '.strix-ui', 'queue.json'), JSON.stringify({
+    schemaVersion: 1, maxConcurrent: 1, jobs, updatedAt: '2026-01-01T00:00:02.000Z',
+  }))
+  const pid = await ensureWorker(directory)
+  const queue = await until(() => readQueue(directory), value => !value.worker.running)
+  assert.equal(queue.jobs.length, jobs.length)
+  assert.equal(queue.jobs[0].position, null)
+  assert.equal(queue.jobs.at(-1).position, null)
+  assert.ok(pid > 0)
+})

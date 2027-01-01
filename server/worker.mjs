@@ -66,11 +66,11 @@ async function initialize(directory) {
   return p
 }
 function expose(state, pid) {
-  const queued = state.jobs.filter(job => job.status === 'queued')
   const running = alive(pid)
+  let position = 0
   return {
     maxConcurrent: state.maxConcurrent,
-    jobs: state.jobs.map(job => ({ ...job, position: job.status === 'queued' ? queued.indexOf(job) : null })),
+    jobs: state.jobs.map(job => ({ ...job, position: job.status === 'queued' ? position++ : null })),
     worker: { running, pid: running ? pid : null },
   }
 }
@@ -119,14 +119,20 @@ export async function readQueue(directory) {
 }
 export async function sendCommand(directory, command) {
   const p = await initialize(directory)
-  await ensureWorker(directory)
   const id = randomUUID()
-  await atomicJSON(join(p.inbox, id + '.json'), command)
+  const requestPath = join(p.inbox, id + '.json')
+  await atomicJSON(requestPath, command)
+  try { await ensureWorker(directory) }
+  catch (error) { await rm(requestPath, { force: true }); throw error }
   const responsePath = join(p.replies, id + '.json')
   for (let attempt = 0; attempt < 100; attempt++) {
     await wait(100)
     const response = await readJSON(responsePath, null)
-    if (!response) continue
+    if (!response) {
+      // The manager may have become idle just before this command arrived.
+      if (attempt % 10 === 9) await ensureWorker(directory)
+      continue
+    }
     await rm(responsePath, { force: true })
     if (response.error) throw failure(response.error, response.status)
     return response.result
@@ -438,11 +444,16 @@ async function manage(directory) {
   process.on('SIGTERM', stop)
   process.on('SIGINT', stop)
   try {
+    // This process is the only queue writer. Keep its state in memory rather
+    // than parsing the full job history on every poll.
+    const state = await readJSON(p.queue, initial())
     while (!stopping) {
-      const state = await readJSON(p.queue, initial())
       await drainCommands(directory, state)
       await reconcile(directory, state)
       await launch(directory, state)
+      // Retire the worker when there is no work. A later command starts a new
+      // manager, so completed histories do not keep a Node process alive.
+      if (!state.jobs.some(job => ['queued', 'starting', 'running'].includes(job.status))) break
       await wait(450)
     }
   } finally {

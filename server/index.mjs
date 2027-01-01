@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { realpathSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
+import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { basename, extname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -9,6 +10,7 @@ import { parseArgs } from 'node:util'
 import { invalid, listRuns, openFile, runStatus } from './runs.mjs'
 import { readLog } from './log.mjs'
 import { readTable } from './table.mjs'
+import { ensureWorker, readQueue, sendCommand } from './worker.mjs'
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
 const mime = {
@@ -34,6 +36,26 @@ async function serveFile(res, file, type) {
 
 function checkRun(id) {
   if (!id || id.startsWith('.') || /[/\\\0:]/.test(id)) throw invalid('Invalid run ID')
+}
+
+async function readBody(req) {
+  if (!req.headers['content-type']?.toLowerCase().startsWith('application/json')) {
+    throw invalid('Expected application/json')
+  }
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > 256 * 1024) throw invalid('Request body is too large', 413)
+    chunks.push(chunk)
+  }
+  try {
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error()
+    return body
+  } catch {
+    throw invalid('Expected a JSON object')
+  }
 }
 
 async function artifact(res, directory, route, params) {
@@ -79,8 +101,49 @@ export function createApp(directory, assets = dist) {
           || (req.headers['sec-fetch-site'] === 'cross-site' && req.url !== '/')) {
         throw invalid('Local requests only', 403)
       }
-      if (req.method !== 'GET' && req.method !== 'HEAD') throw invalid('Read-only server', 405)
       const { pathname, searchParams } = new URL(req.url, 'http://localhost')
+      if (pathname === '/api/queue' && req.method === 'GET') {
+        return json(res, await readQueue(directory))
+      }
+      if (pathname === '/api/settings' && req.method === 'GET') {
+        const queue = await readQueue(directory)
+        return json(res, { maxConcurrent: queue.maxConcurrent, worker: queue.worker })
+      }
+      if (pathname === '/api/jobs' && req.method === 'GET') {
+        return json(res, { jobs: (await readQueue(directory)).jobs })
+      }
+      if (pathname === '/api/settings' && req.method === 'PATCH') {
+        const body = await readBody(req)
+        return json(res, await sendCommand(directory, { type: 'settings', maxConcurrent: body.maxConcurrent }))
+      }
+      if (pathname === '/api/jobs' && req.method === 'POST') {
+        const body = await readBody(req)
+        const targets = body.targets ?? (typeof body.target === 'string' ? [body.target] : undefined)
+        return json(res, await sendCommand(directory, { type: 'enqueue', targets }), 201)
+      }
+      const jobRoute = pathname.match(/^\/api\/jobs\/([^/]+)$/)
+      if (jobRoute) {
+        const id = decodeURIComponent(jobRoute[1])
+        if (!/^[0-9a-f-]{36}$/i.test(id)) throw invalid('Invalid job ID')
+        if (req.method === 'GET') {
+          const queue = await readQueue(directory)
+          const job = queue.jobs.find(job => job.id === id)
+          if (!job) throw invalid('Job unavailable', 404)
+          const progress = job.runId ? await runStatus(directory, job.runId).catch(() => null) : null
+          return json(res, { ...job, progress })
+        }
+        if (req.method === 'PATCH') {
+          const body = await readBody(req)
+          return json(res, await sendCommand(directory, { type: 'move', id, toIndex: body.toIndex }))
+        }
+        if (req.method === 'DELETE') {
+          return json(res, await sendCommand(directory, { type: 'remove', id }))
+        }
+      }
+      if (pathname.startsWith('/api/') && req.method !== 'GET' && req.method !== 'HEAD') {
+        throw invalid('Method not allowed', 405)
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') throw invalid('Method not allowed', 405)
       if (pathname === '/api/runs') {
         const index = await listRuns(directory, previous)
         previous = index.runs
@@ -130,13 +193,16 @@ async function main() {
   const directory = await realpath(positionals[0])
   if (!(await stat(directory)).isDirectory()) throw new Error(`Expected a directory: ${directory}`)
   const app = createApp(directory)
-  app.on('error', error => {
-    console.error(error.code === 'EADDRINUSE' ? `Port ${port} is busy. Use --port to choose another.` : error.message)
-    process.exitCode = 1
-  })
-  app.listen(port, '127.0.0.1', () => {
-    console.log(`Strix UI  http://127.0.0.1:${port}/\nReading   ${directory}`)
-  })
+  try {
+    app.listen(port, '127.0.0.1')
+    await once(app, 'listening')
+    await ensureWorker(directory)
+  } catch (error) {
+    if (app.listening) await new Promise(resolve => app.close(resolve))
+    if (error.code === 'EADDRINUSE') throw new Error(`Port ${port} is busy. Use --port to choose another.`)
+    throw error
+  }
+  console.log(`Strix UI  http://127.0.0.1:${port}/\nReading   ${directory}`)
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

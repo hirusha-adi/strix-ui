@@ -60,6 +60,7 @@ function App() {
   const { data, error, updated, busy, refresh } = useIndex(interval)
   const current = pages.find(p => p.id === section) || pages[0]
   const run = id && data?.runs.find(r => r.id === id)
+  useEffect(() => { if (id) void refresh() }, [id, refresh])
   const name = run ? target(run) : section === 'settings' ? 'Settings' : section === 'api' ? 'Local API' : current.label
   useEffect(() => { document.title = name + ' · Strix' }, [name])
   const refreshButton = <button className="btn action refresh" title="Refresh" aria-label="Refresh" disabled={busy}

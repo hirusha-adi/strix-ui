@@ -59,10 +59,12 @@ export function ApiGuide({ data }: { data: Index }) {
     ['GET', base + '/status', 'Run status', 'Use finished to check whether a run ended, and completed for a successful completion.'],
     ['GET', base + '/log', 'Log output', 'Returns up to 64 KiB. Pass nextOffset as offset and reuse fileId to read later output. Replace your text when reset is true.'],
     ['GET', '/api/queue', 'Queue', 'Current jobs, worker status, and maximum concurrent scans.'],
+    ['GET', '/api/jobs', 'Jobs', 'All queued, active, and finished jobs.'],
     ['POST', '/api/jobs', 'Add targets', 'Adds each target to the persistent queue.', '{"targets":["example.com","./my-app"]}'],
     ['GET', '/api/jobs/{jobId}', 'Job progress', 'Returns queue state for one job and the associated Strix run progress when available.'],
     ['PATCH', '/api/jobs/{jobId}', 'Move queued job', 'Move a queued job to the front with toIndex 0.', '{"toIndex":0}'],
     ['DELETE', '/api/jobs/{jobId}', 'Remove queued job', 'Removes a job that has not started.'],
+    ['GET', '/api/settings', 'Queue settings', 'Current concurrency limit and queue worker status.'],
     ['PATCH', '/api/settings', 'Concurrency', 'Sets the number of scans allowed to run at once.', '{"maxConcurrent":2}'],
   ]
   return <div className="preferences guide">

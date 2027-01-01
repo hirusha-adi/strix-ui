@@ -1,0 +1,397 @@
+#!/usr/bin/env node
+import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { access, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const script = fileURLToPath(import.meta.url)
+const now = () => new Date().toISOString()
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+const failure = (message, status = 400) => Object.assign(new Error(message), { status })
+const layout = directory => {
+  const root = join(directory, '.strix-ui')
+  return {
+    root,
+    queue: join(root, 'queue.json'),
+    lock: join(root, 'worker.lock'),
+    inbox: join(root, 'inbox'),
+    replies: join(root, 'replies'),
+    runtime: join(root, 'runtime'),
+    claims: join(root, 'claims'),
+  }
+}
+const initial = () => ({ schemaVersion: 1, maxConcurrent: 1, jobs: [], updatedAt: now() })
+const alive = pid => {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  try { process.kill(pid, 0); return true }
+  catch (error) { return error.code === 'EPERM' }
+}
+async function activeManager(pid, directory) {
+  if (!alive(pid)) return false
+  if (process.platform !== 'linux') return true
+  try {
+    const command = (await readFile('/proc/' + pid + '/cmdline', 'utf8')).split('\0')
+    return command.includes(script) && command.includes('--manager') && command.includes(directory)
+  } catch { return false }
+}
+async function readJSON(path, fallback) {
+  try { return JSON.parse(await readFile(path, 'utf8')) }
+  catch (error) { if (error.code === 'ENOENT') return fallback; throw error }
+}
+async function atomicJSON(path, value) {
+  const temporary = path + '.' + randomUUID() + '.tmp'
+  try {
+    await writeFile(temporary, JSON.stringify(value), { mode: 0o600, flag: 'wx' })
+    await rename(temporary, path)
+  } finally { await rm(temporary, { force: true }) }
+}
+async function privateDirectory(path) {
+  try { await mkdir(path, { mode: 0o700 }) }
+  catch (error) { if (error.code !== 'EEXIST') throw error }
+  const info = await lstat(path)
+  if (!info.isDirectory() || info.isSymbolicLink()) throw failure('Queue state path is not a private directory.', 422)
+}
+async function inspectStateDirectory(directory) {
+  const path = layout(directory).root
+  try {
+    const info = await lstat(path)
+    if (!info.isDirectory() || info.isSymbolicLink()) throw failure('Queue state path is not a private directory.', 422)
+  } catch (error) { if (error.code !== 'ENOENT') throw error }
+}
+async function initialize(directory) {
+  const p = layout(directory)
+  for (const path of [p.root, p.inbox, p.replies, p.runtime, p.claims]) await privateDirectory(path)
+  return p
+}
+function expose(state, pid) {
+  const queued = state.jobs.filter(job => job.status === 'queued')
+  const running = alive(pid)
+  return {
+    maxConcurrent: state.maxConcurrent,
+    jobs: state.jobs.map(job => ({ ...job, position: job.status === 'queued' ? queued.indexOf(job) : null })),
+    worker: { running, pid: running ? pid : null },
+  }
+}
+async function lockPid(p) {
+  const value = await readJSON(join(p.lock, 'pid.json'), null)
+  return Number(value?.pid) || null
+}
+async function recoverLock(p, directory) {
+  const pid = await lockPid(p)
+  if (await activeManager(pid, directory)) return pid
+  const age = await stat(p.lock).then(info => Date.now() - info.mtimeMs).catch(() => Infinity)
+  if (age < 2000) return null
+  await rm(p.lock, { recursive: true, force: true })
+  return null
+}
+export async function ensureWorker(directory) {
+  const p = await initialize(directory)
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      await mkdir(p.lock, { mode: 0o700 })
+      const worker = spawn(process.execPath, [script, '--manager', directory], {
+        cwd: dirname(directory), detached: true, stdio: 'ignore', env: process.env,
+      })
+      worker.unref()
+      await atomicJSON(join(p.lock, 'pid.json'), { pid: worker.pid, startedAt: now() })
+      return worker.pid
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+      const pid = await recoverLock(p, directory)
+      if (pid) return pid
+      await wait(160)
+    }
+  }
+  throw failure('Queue worker did not start.', 503)
+}
+export async function readQueue(directory) {
+  await inspectStateDirectory(directory)
+  const p = layout(directory)
+  const state = await readJSON(p.queue, initial())
+  let pid = await lockPid(p)
+  if (!(await activeManager(pid, directory))) pid = null
+  if (!pid && state.jobs.some(job => ['queued', 'starting', 'running'].includes(job.status))) {
+    pid = await ensureWorker(directory)
+  }
+  return expose(state, pid)
+}
+export async function sendCommand(directory, command) {
+  const p = await initialize(directory)
+  await ensureWorker(directory)
+  const id = randomUUID()
+  await atomicJSON(join(p.inbox, id + '.json'), command)
+  const responsePath = join(p.replies, id + '.json')
+  for (let attempt = 0; attempt < 100; attempt++) {
+    await wait(100)
+    const response = await readJSON(responsePath, null)
+    if (!response) continue
+    await rm(responsePath, { force: true })
+    if (response.error) throw failure(response.error, response.status)
+    return response.result
+  }
+  throw failure('Queue worker did not respond.', 503)
+}
+async function resolveBinary(name, override) {
+  if (override) {
+    await access(override, constants.X_OK).catch(() => { throw failure(name + ' executable is unavailable: ' + override, 422) })
+    return override
+  }
+  const options = (process.env.PATH || '').split(':').filter(Boolean).map(dir => join(dir, name))
+  if (name === 'strix' && process.env.HOME) options.push(join(process.env.HOME, '.strix/bin/strix'))
+  for (const path of options) {
+    try { await access(path, constants.X_OK); return path } catch {}
+  }
+  throw failure(name + ' executable was not found. Set STRIX_UI_' + name.toUpperCase() + '_BIN.', 422)
+}
+async function binaries() {
+  return {
+    strix: await resolveBinary('strix', process.env.STRIX_UI_STRIX_BIN),
+    kitty: await resolveBinary('kitty', process.env.STRIX_UI_KITTY_BIN),
+  }
+}
+function validateTarget(value) {
+  if (typeof value !== 'string') throw failure('Targets must be strings.')
+  const target = value.trim()
+  if (!target || target.length > 2048 || /[\x00-\x1f\x7f]/.test(target)) {
+    throw failure('Each target must be one non-empty line of at most 2048 characters.')
+  }
+  return target
+}
+function moveQueued(jobs, id, toIndex) {
+  const queued = jobs.filter(job => job.status === 'queued')
+  const moving = queued.find(job => job.id === id)
+  if (!moving) throw failure('Only queued jobs can be moved.', 409)
+  if (!Number.isInteger(toIndex) || toIndex < 0 || toIndex >= queued.length) throw failure('Invalid queue position.')
+  queued.splice(queued.indexOf(moving), 1)
+  queued.splice(toIndex, 0, moving)
+  const iterator = queued[Symbol.iterator]()
+  return jobs.map(job => job.status === 'queued' ? iterator.next().value : job)
+}
+async function applyCommand(directory, state, command) {
+  const type = command?.type
+  if (type === 'enqueue') {
+    if (basename(directory) !== 'strix_runs') throw failure('Launch requires a directory named strix_runs.', 422)
+    if (!Array.isArray(command.targets) || command.targets.length < 1 || command.targets.length > 500) throw failure('Provide 1 to 500 targets.')
+    const targets = command.targets.map(validateTarget)
+    await binaries()
+    for (const target of targets) {
+      state.jobs.push({
+        id: randomUUID(), target, status: 'queued', createdAt: now(),
+        startedAt: null, endedAt: null, runId: null, error: null, exitCode: null,
+      })
+    }
+  } else if (type === 'settings') {
+    if (!Number.isInteger(command.maxConcurrent) || command.maxConcurrent < 1 || command.maxConcurrent > 16) throw failure('Concurrency must be between 1 and 16.')
+    state.maxConcurrent = command.maxConcurrent
+  } else if (type === 'move') {
+    state.jobs = moveQueued(state.jobs, command.id, command.toIndex)
+  } else if (type === 'remove') {
+    const index = state.jobs.findIndex(job => job.id === command.id)
+    if (index < 0) throw failure('Queue job not found.', 404)
+    if (state.jobs[index].status !== 'queued') throw failure('Only queued jobs can be removed.', 409)
+    state.jobs.splice(index, 1)
+  } else throw failure('Unknown queue command.')
+  state.updatedAt = now()
+  await atomicJSON(layout(directory).queue, state)
+  return expose(state, process.pid)
+}
+async function drainCommands(directory, state) {
+  const p = layout(directory)
+  const names = (await readdir(p.inbox)).filter(name => name.endsWith('.json')).sort()
+  for (const name of names) {
+    const path = join(p.inbox, name)
+    let response
+    try {
+      const command = await readJSON(path, null)
+      if (!command) continue
+      response = { result: await applyCommand(directory, state, command) }
+    } catch (error) {
+      response = { error: error.message, status: error.status ?? 500 }
+    }
+    await atomicJSON(join(p.replies, name), response)
+    await rm(path, { force: true })
+  }
+}
+async function claimRun(directory, job, existing) {
+  const p = layout(directory)
+  const entries = await readdir(directory, { withFileTypes: true })
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.') || existing.has(entry.name)) continue
+    let run
+    try { run = await readJSON(join(directory, entry.name, 'run.json'), null) }
+    catch { continue }
+    if (!run || !Array.isArray(run.targets_info) || !run.targets_info.some(target =>
+      target?.original === job.target || target?.details?.target_url === job.target)) continue
+    try {
+      await mkdir(join(p.claims, entry.name), { mode: 0o700 })
+      return entry.name
+    } catch (error) { if (error.code !== 'EEXIST') throw error }
+  }
+  return null
+}
+async function runJob(directory, id) {
+  const p = await initialize(directory)
+  const state = await readJSON(p.queue, initial())
+  const job = state.jobs.find(item => item.id === id)
+  if (!job) throw failure('Queue job missing.', 404)
+  const { strix } = await binaries()
+  const existing = new Set((await readdir(directory, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory()).map(entry => entry.name))
+  const runtimePath = join(p.runtime, id + '.json')
+  let runId = null
+  const child = spawn(strix, ['-n', '--target=' + job.target], {
+    cwd: dirname(directory), stdio: 'inherit', env: process.env,
+  })
+  const began = { pid: process.pid, strixPid: child.pid, startedAt: now() }
+  await atomicJSON(runtimePath, began)
+  let scanning = false
+  const findRun = async () => {
+    if (runId || scanning) return
+    scanning = true
+    try {
+      const found = await claimRun(directory, job, existing)
+      if (found) {
+        runId = found
+        await atomicJSON(runtimePath, { ...began, runId })
+      }
+    } finally { scanning = false }
+  }
+  const watcher = setInterval(() => { findRun().catch(() => {}) }, 400)
+  const outcome = await new Promise(resolve => {
+    child.once('error', error => resolve({ exitCode: 1, error: error.message }))
+    child.once('exit', (code, signal) => resolve({ exitCode: code ?? 1, error: signal ? 'Strix received ' + signal : null }))
+  })
+  clearInterval(watcher)
+  if (!runId) await findRun().catch(() => {})
+  let recordedStatus = null
+  if (runId) {
+    const record = await readJSON(join(directory, runId, 'run.json'), null).catch(() => null)
+    recordedStatus = record?.status ?? null
+  }
+  await atomicJSON(runtimePath, {
+    ...began, runId, recordedStatus, endedAt: now(), ...outcome,
+  })
+  process.exitCode = outcome.exitCode === 2 ? 0 : outcome.exitCode
+}
+async function reconcile(directory, state) {
+  const p = layout(directory)
+  let changed = false
+  for (const job of state.jobs) {
+    if (!['starting', 'running'].includes(job.status)) continue
+    const runtime = await readJSON(join(p.runtime, job.id + '.json'), null).catch(() => null)
+    if (runtime?.runId && job.runId !== runtime.runId) {
+      job.runId = runtime.runId
+      changed = true
+    }
+    if (runtime?.endedAt) {
+      job.endedAt = runtime.endedAt
+      job.exitCode = runtime.exitCode
+      const reported = String(runtime.recordedStatus || '').toLowerCase()
+      const failed = ['failed', 'error', 'stopped', 'aborted', 'cancelled', 'canceled'].includes(reported)
+      job.status = failed || ![0, 2].includes(runtime.exitCode) ? 'failed' : 'completed'
+      job.error = runtime.error || (job.status === 'failed' ? 'Strix ended with status ' + (reported || runtime.exitCode) : null)
+      changed = true
+      continue
+    }
+    if ((runtime?.pid && alive(runtime.pid)) || (runtime?.strixPid && alive(runtime.strixPid))) {
+      if (job.status !== 'running') { job.status = 'running'; changed = true }
+      continue
+    }
+    if (job.status === 'running' || Date.now() - Date.parse(job.startedAt) > 15_000) {
+      job.status = 'failed'
+      job.endedAt = now()
+      job.error = 'Kitty or the scan process stopped without recording completion.'
+      changed = true
+    }
+  }
+  if (changed) {
+    state.updatedAt = now()
+    await atomicJSON(p.queue, state)
+  }
+}
+async function launch(directory, state) {
+  const count = state.jobs.filter(job => ['starting', 'running'].includes(job.status)).length
+  const candidates = state.jobs.filter(job => job.status === 'queued')
+  if (!candidates.length || count >= state.maxConcurrent) return
+  const activeTargets = new Set(state.jobs.filter(job => ['starting', 'running'].includes(job.status)).map(job => job.target))
+  let activeCount = count
+  let bins
+  try { bins = await binaries() }
+  catch (error) {
+    for (const job of candidates) {
+      job.status = 'failed'
+      job.endedAt = now()
+      job.error = error.message
+    }
+    state.updatedAt = now()
+    await atomicJSON(layout(directory).queue, state)
+    return
+  }
+  for (const job of candidates) {
+    if (activeCount >= state.maxConcurrent || activeTargets.has(job.target)) break
+    activeCount++
+    activeTargets.add(job.target)
+    job.status = 'starting'
+    job.startedAt = now()
+    state.updatedAt = now()
+    await atomicJSON(layout(directory).queue, state)
+    const title = 'Strix - ' + job.target.slice(0, 85)
+    try {
+      const kitty = spawn(bins.kitty, [
+        '--detach', '--hold', '--directory', dirname(directory), '--title', title,
+        process.execPath, script, '--run-job', directory, job.id,
+      ], {
+        cwd: dirname(directory), detached: true, stdio: 'ignore',
+        env: { ...process.env, STRIX_UI_STRIX_BIN: bins.strix },
+      })
+      kitty.unref()
+      kitty.once('error', async error => {
+        job.status = 'failed'
+        job.endedAt = now()
+        job.error = 'Could not open Kitty: ' + error.message
+        await atomicJSON(layout(directory).queue, state).catch(() => {})
+      })
+    } catch (error) {
+      job.status = 'failed'
+      job.endedAt = now()
+      job.error = 'Could not open Kitty: ' + error.message
+      await atomicJSON(layout(directory).queue, state)
+    }
+  }
+}
+async function manage(directory) {
+  const p = await initialize(directory)
+  let pid
+  for (let attempt = 0; attempt < 25; attempt++) {
+    pid = await lockPid(p)
+    if (pid) break
+    await wait(40)
+  }
+  if (pid !== process.pid) throw failure('Another worker manages this directory.', 409)
+  let stopping = false
+  const stop = () => { stopping = true }
+  process.on('SIGTERM', stop)
+  process.on('SIGINT', stop)
+  try {
+    while (!stopping) {
+      const state = await readJSON(p.queue, initial())
+      await drainCommands(directory, state)
+      await reconcile(directory, state)
+      await launch(directory, state)
+      await wait(450)
+    }
+  } finally {
+    if (await lockPid(p) === process.pid) await rm(p.lock, { recursive: true, force: true })
+  }
+}
+if (process.argv[1] === script) {
+  const [, , mode, directory, id] = process.argv
+  const operation = mode === '--manager' ? manage(directory) :
+    mode === '--run-job' ? runJob(directory, id) : Promise.reject(failure('Unknown worker mode'))
+  operation.catch(error => {
+    console.error(error)
+    process.exitCode = 1
+  })
+}

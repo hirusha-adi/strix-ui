@@ -1,63 +1,82 @@
 # Strix UI
 
-Browse a local `strix_runs` directory in a read-only browser interface. Open a run to inspect its findings, report, coverage, agent activity, and files. The dashboard also lets you search findings across runs.
+Browse and launch local Strix scans from a single dashboard. Point the app at a `strix_runs` folder to view its runs, findings, coverage, reports, activity, files, and live logs. The app also includes a persistent target queue and a local JSON API.
 
-![Strix UI showing four example runs and their findings by severity](docs/scan-runs.png)
+![A dashboard with four sample scans](docs/scan-runs.png)
 
 ## Quick start
 
-Use Node.js 22.13 or newer and npm. From the repository root, install the dependencies once and point the server at the **parent directory containing the run folders**.
+Use Node.js 22.13 or newer, npm, [Strix](https://github.com/usestrix/strix), and [Kitty](https://sw.kovidgoyal.net/kitty/). Start the viewer inside a graphical desktop session so Kitty can open a window for each scan.
 
 ```sh
 npm ci
-npm start -- /path/to/strix_runs
+npm start -- /absolute/path/to/strix_runs
 ```
 
-Open [http://127.0.0.1:4173](http://127.0.0.1:4173). Press Ctrl+C in the terminal to stop the server. To switch directories, restart it with a different path. Use `--port` to run a second viewer alongside the first.
+Open [http://127.0.0.1:4173](http://127.0.0.1:4173). Use `--port 4200` if port 4173 is busy. To switch scan directories, restart the viewer with another path. The launcher finds `strix` on your `PATH` or at `~/.strix/bin/strix`. You can use `STRIX_UI_STRIX_BIN` and `STRIX_UI_KITTY_BIN` to point to different executables.
 
-```sh
-npm start -- "../another project/strix_runs" --port 4200
-```
+For a command available from any directory, run `npm link` in this checkout after installation. Then use `strix-ui /path/to/strix_runs`.
 
-For a command you can use from any directory, run `npm link` in this checkout after installation. Then use `strix-ui ./strix_runs`.
+## Launching scans
+
+Open **New scan**, enter one domain, URL, repository, or local path per line, then choose **Queue scans**. You can also import a text or CSV file. The first waiting target starts when a slot is available. Use a waiting job's arrow button to move it to the top. Settings controls how many managed scans run at once, from 1 through 16.
+
+Each target runs as a separate `strix -n --target <target>` command in its own Kitty window. The command runs from the **directory above the selected `strix_runs` folder**, so results go into that folder. Launching requires the selected folder to be named `strix_runs`. Relative local paths resolve from the same parent directory. Headless mode lets queued scans finish without waiting for interactive input. Kitty retains the window after the command exits.
+
+The queue manager runs as a detached process. Closing the web server or browser does not stop running scans or queued work. Restart the viewer with the same `strix_runs` directory to see the latest state. Queue data lives in that folder's hidden `.strix-ui` directory. You can remove only jobs that have not started.
+
+The concurrency limit applies to scans started by the queue. Scans started elsewhere are still visible in the dashboard, but their processes are not counted by the queue manager. The queue starts jobs in order. Two queued scans of the same target run one after the other so their result folders can be matched reliably. A separately started scan of that same target at the same moment may make the match ambiguous.
 
 ## Browsing results
 
-- **Scan runs** shows status, duration, scan mode, and severity counts. Click a severity to see matching findings or select a run for its details.
-- **Logs** opens first when you select a running scan. It follows the end of `strix.log` every two seconds by default. Scroll up to read earlier lines, then choose **Jump to latest** to follow new output. **Pause** stops live log updates in the viewer. Use **Full log** to search beyond the recent lines.
-- **Findings** lets you search by target, title, ID, or endpoint and sort by severity, CVSS, or date. Press `/` to focus a page’s search box.
-- **Reports** displays Markdown reports with section navigation on larger screens. When available, embedded scan results from `run.json` provide a fallback.
-- **Coverage** separates reviewed surfaces from gaps. Filter by outcome or agent and expand a record for its details.
-- **Activity** shows model usage, agent status, notes, tasks, threat models, and test objects.
-- **Files** includes the original artifacts and hidden `.state` directory. Preview Markdown, CSV, JSON, SARIF, logs, and agent sessions or download individual files. Files over 25 MiB require a click to load a text preview. SQLite previews read checkpointed data, so messages from a running scan may appear later.
+- **Scan runs** shows status, duration, scan mode, and severity counts.
+- **Logs** opens first for a running scan. It follows `strix.log` with search, wrapping, pause, and jump to latest. The full log remains available in Files.
+- **Findings** searches by target, title, ID, or endpoint and sorts by severity, CVSS, or date.
+- **Reports** displays Markdown reports and embedded results from `run.json`.
+- **Coverage** separates reviewed surfaces from gaps and filters by outcome or agent.
+- **Activity** shows usage, agents, notes, tasks, threat models, and test objects.
+- **Files** previews Markdown, CSV, JSON, SARIF, logs, and agent sessions. It also offers downloads.
 
-The viewer checks for changes every 15 seconds while the tab is visible. Use Settings to change the interval or turn it off. Status comes from the scan files. A stale run may still say “Running” if Strix stopped before updating its metadata.
+Run data refreshes every 15 seconds while the tab is visible. Settings can change the interval. Press `/` to focus a search box. Run status comes from Strix's files. A stale run may still say “Running” if Strix stopped before updating its metadata. New scan shows the queue process state separately.
 
 ## Local API
 
-The server accepts unauthenticated read-only requests on `127.0.0.1`. Open [Local API](http://127.0.0.1:4173/#/api) in the sidebar to copy URLs for a specific run on your configured port.
+All API requests use JSON on `127.0.0.1`. There is no authentication. Open **Local API** in the sidebar to copy endpoint URLs.
 
-| Endpoint | Response |
+| Method and path | What it does |
 | --- | --- |
-| `GET /api/runs` | The selected directory and an array of runs with IDs, findings, file metadata, and usage. |
-| `GET /api/runs/{id}/status` | The recorded status, completion flags, start and end times, latest file modification, finding count, report availability, and any read warnings. |
-| `GET /api/runs/{id}/log` | The most recent 64 KiB of `strix.log` or less, with byte offsets and a file identifier. |
+| `GET /api/runs` | List run summaries, findings, and files. |
+| `GET /api/runs/{runId}/status` | Read recorded status, completion flags, and latest file update. |
+| `GET /api/runs/{runId}/log` | Read up to 64 KiB from the end of `strix.log`. |
+| `GET /api/queue` | Read queue settings, worker state, and all jobs. |
+| `GET /api/jobs` | List all queued, active, and finished jobs. |
+| `GET /api/jobs/{jobId}` | Read a job and its associated run progress. |
+| `POST /api/jobs` | Queue one `target` or an array of `targets`. |
+| `PATCH /api/jobs/{jobId}` | Move a waiting job with `toIndex`, where 0 is the top. |
+| `DELETE /api/jobs/{jobId}` | Remove a waiting job. |
+| `GET /api/settings` | Read concurrency and worker status. |
+| `PATCH /api/settings` | Set `maxConcurrent`, from 1 through 16. |
 
-Use the URL-encoded folder ID from `runs[].id`. For example, to read the status of a run named `example-com_1234`, use `curl http://127.0.0.1:4173/api/runs/example-com_1234/status`.
+```sh
+curl -s http://127.0.0.1:4173/api/queue
+curl -s -X POST http://127.0.0.1:4173/api/jobs \
+  -H 'Content-Type: application/json' \
+  -d '{"targets":["example.com","./app"]}'
+curl -s -X PATCH http://127.0.0.1:4173/api/settings \
+  -H 'Content-Type: application/json' \
+  -d '{"maxConcurrent":2}'
+```
 
-- `completed` indicates a successful completion. `finished` also covers failures, cancellations, and other terminal states, including a recorded end time. Neither flag verifies that an operating system process exists.
-- `lastUpdated` is the newest artifact modification time. `hasReport` indicates that the Markdown report exists. Check `warnings` if files are still being written.
-- To read new log output, pass the previous `nextOffset` as `offset` and include `fileId` in the query string. Append the returned `text` without adding a newline. Replace the buffered text when `reset` is true. The cursor survives viewer restarts. Rotation or truncation below the offset resets it. A rewrite of the same file that grows past the previous offset between reads may go undetected.
-- A missing run or log returns HTTP 404. Invalid byte offsets return 400. Write requests return 405.
+A job's `status` reports its queue process state. Its `runId` links to the Strix result folder once identified. `GET /api/jobs/{jobId}` includes `progress` from that folder when available. In run progress, `completed` means a successful scan and `finished` also covers failures and cancellations.
+
+For incremental log reads, pass `nextOffset` back as `offset` and include `fileId`. Append returned `text` directly. Replace your buffered text when `reset` is true. The cursor survives viewer restarts. A rewrite of the same file that grows past the previous offset between reads may go undetected.
 
 ## Local data
 
-The server binds to IPv4 loopback and serves files under the selected run folders. Choose a directory that contains only data you want to make available to local users. Scan files can contain credentials and private content. The server has no authentication, so keep it off public networks.
-
-The app bundles its fonts, icons, and Bootstrap 6 dark theme locally. It renders Markdown without executing embedded HTML, following external links, or fetching remote images. The dashboard screenshot uses synthetic data.
+The server binds to IPv4 loopback. Anyone with access to your local user session can use its launch API and read scan data. Scan files and queued targets can contain private content. The app does not upload them. Fonts, icons, and Bootstrap 6 styles are bundled locally, and Markdown does not execute embedded HTML or fetch remote images.
 
 ## Development
 
-`npm ci` runs the build automatically. Run `npm run build` after editing the React and TypeScript source, then reload your browser. Restart the process after server changes. Run `npm test` for the server tests, which use temporary synthetic scan directories.
+`npm ci` builds the UI automatically. Run `npm run build` after editing React or TypeScript, then reload the page. Restart the viewer after server changes. `npm test` covers the server and queue with temporary synthetic scan directories.
 
-For the browser test, install Chromium with `npx playwright install chromium` and run `npm run test:browser`. To use an existing Chromium installation, set `CHROMIUM_PATH` to its executable instead. The test runs against the built UI on a temporary port and checks desktop and mobile layouts.
+For the browser test, run `npx playwright install chromium` followed by `npm run test:browser`. Set `CHROMIUM_PATH` to an existing Chromium executable if preferred. Browser tests use a temporary directory and fake scan data. They do not run Strix.

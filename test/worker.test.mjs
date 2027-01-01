@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { mkdtemp, mkdir, readFile, rm, writeFile, chmod } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { ensureWorker, parseBaseCommand, readQueue, sendCommand } from '../server/worker.mjs'
 
@@ -21,10 +24,13 @@ async function setup(t) {
   const directory = join(parent, 'strix_runs')
   await mkdir(directory)
   const kitty = join(parent, 'kitty')
+  const kittyLog = join(parent, 'kitty-launches.log')
   const strix = join(parent, 'strix')
   await writeFile(kitty, [
     '#!/usr/bin/env node',
     "const {spawn}=require('node:child_process')",
+    "const fs=require('node:fs')",
+    'fs.appendFileSync(' + JSON.stringify(kittyLog) + ", '1')",
     "const args=process.argv.slice(2)",
     "const cwd=args[args.indexOf('--directory')+1]",
     "const at=args.findIndex(x=>x===process.execPath)",
@@ -63,8 +69,78 @@ async function setup(t) {
     await wait(600)
     await rm(parent, { recursive: true, force: true })
   })
-  return { directory, parent }
+  return { directory, parent, kittyLog }
 }
+
+test('an external running scan blocks every queued Kitty launch until it finishes', async t => {
+  const { directory, parent, kittyLog } = await setup(t)
+  const external = join(directory, 'already-running')
+  await mkdir(external)
+  const start = new Date().toISOString()
+  await writeFile(join(external, 'run.json'), JSON.stringify({
+    status: 'running', start_time: start, targets_info: [{ original: 'external.test' }],
+  }))
+  await writeFile(join(external, 'strix.log'), 'External scan is still running\n')
+  await sendCommand(directory, { type: 'settings', maxConcurrent: 2 })
+  await sendCommand(directory, { type: 'enqueue', targets: ['queued.test'] })
+  await wait(1400)
+  const blocked = await readQueue(directory)
+  assert.equal(blocked.jobs[0].status, 'queued')
+  assert.equal(blocked.safety.blocked, true)
+  assert.ok(blocked.safety.activeRuns.some(run => run.id === 'already-running' && run.target === 'external.test'))
+  await assert.rejects(() => readFile(kittyLog), error => error.code === 'ENOENT')
+  const database = new DatabaseSync(join(parent, '.strix-ui-queue.sqlite'), { readOnly: true })
+  assert.equal(database.prepare('PRAGMA quick_check').get().quick_check, 'ok')
+  assert.equal(database.prepare('SELECT count(*) AS count FROM jobs').get().count, 1)
+  database.close()
+  const oldPid = blocked.worker.pid
+  process.kill(oldPid, 'SIGKILL')
+  const resumedPid = await ensureWorker(directory)
+  assert.notEqual(resumedPid, oldPid)
+  const stillBlocked = await readQueue(directory)
+  assert.equal(stillBlocked.jobs[0].id, blocked.jobs[0].id)
+  assert.equal(stillBlocked.jobs[0].status, 'queued')
+  assert.equal(stillBlocked.safety.blocked, true)
+  await assert.rejects(() => readFile(kittyLog), error => error.code === 'ENOENT')
+  await writeFile(join(external, 'run.json'), JSON.stringify({
+    status: 'completed', start_time: start, end_time: new Date().toISOString(),
+    targets_info: [{ original: 'external.test' }],
+  }))
+  const finished = await until(() => readQueue(directory), queue => queue.jobs[0].status === 'completed')
+  assert.ok(finished.jobs[0].startedAt)
+  assert.equal((await readFile(kittyLog, 'utf8')).length, 1)
+  assert.ok(finished.jobs[0].runId)
+})
+
+test('a Strix process before its run folder exists also blocks Kitty', async t => {
+  const { directory, parent, kittyLog } = await setup(t)
+  const hold = join(parent, 'external')
+  await mkdir(hold)
+  const script = join(hold, 'strix')
+  const ready = join(hold, 'ready')
+  await writeFile(script, [
+    "const fs=require('node:fs')",
+    'fs.writeFileSync(' + JSON.stringify(ready) + ", 'ready')",
+    'setInterval(() => {}, 1000)',
+  ].join('\n'))
+  const external = spawn(process.execPath, [script, '--target', 'external.test'], {
+    cwd: parent, stdio: 'ignore',
+  })
+  t.after(() => { if (!external.killed) external.kill('SIGTERM') })
+  await until(() => readFile(ready, 'utf8').catch(() => ''), value => value === 'ready')
+  await sendCommand(directory, { type: 'settings', maxConcurrent: 2 })
+  await sendCommand(directory, { type: 'enqueue', targets: ['queued.test'] })
+  await wait(1300)
+  const blocked = await readQueue(directory)
+  assert.equal(blocked.jobs[0].status, 'queued')
+  assert.equal(blocked.safety.blocked, true)
+  await assert.rejects(() => readFile(kittyLog), error => error.code === 'ENOENT')
+  external.kill('SIGTERM')
+  await once(external, 'exit')
+  const finished = await until(() => readQueue(directory), queue => queue.jobs[0].status === 'completed')
+  assert.ok(finished.jobs[0].runId)
+  assert.equal((await readFile(kittyLog, 'utf8')).length, 1)
+})
 
 test('detached manager starts one Kitty scan at a time and links generated run folders', async t => {
   const { directory, parent } = await setup(t)
@@ -77,7 +153,7 @@ test('detached manager starts one Kitty scan at a time and links generated run f
   assert.equal(running.jobs.filter(j => j.status === 'running').length, 1)
   assert.ok(running.jobs.filter(j => j.status === 'queued').length >= 1)
   assert.equal(running.worker.running, true)
-  assert.equal(await readFile(join(directory, '.strix-ui', 'worker.lock', 'pid.json'), 'utf8').then(JSON.parse).then(v => v.pid), running.worker.pid)
+  assert.equal(await readFile(join(parent, '.strix-ui', 'worker.lock', 'pid.json'), 'utf8').then(JSON.parse).then(v => v.pid), running.worker.pid)
   const ended = await until(() => readQueue(directory), q => q.jobs.every(j => j.status === 'completed'))
   assert.equal(ended.jobs.length, 3)
   assert.ok(ended.jobs.every(j => j.runId && j.exitCode === 2))
@@ -125,6 +201,59 @@ test('queue worker resumes after manager termination without relaunching an acti
   assert.ok(ended.jobs[0].runId)
 })
 
+test('SQLite migration preserves a running legacy job and its runtime handoff', async t => {
+  const { directory, parent, kittyLog } = await setup(t)
+  const legacy = join(directory, '.strix-ui')
+  const runtime = join(legacy, 'runtime', 'legacy-active.json')
+  const start = new Date().toISOString()
+  const running = {
+    id: 'legacy-active', target: 'legacy.test', baseCommand: 'strix -n', status: 'running',
+    createdAt: start, startedAt: start, endedAt: null, runId: null, error: null, exitCode: null,
+  }
+  const waiting = {
+    id: 'next-job', target: 'next.test', baseCommand: 'strix -n', status: 'queued',
+    createdAt: start, startedAt: null, endedAt: null, runId: null, error: null, exitCode: null,
+  }
+  await mkdir(join(legacy, 'runtime'), { recursive: true })
+  await writeFile(join(legacy, 'queue.json'), JSON.stringify({
+    schemaVersion: 1, maxConcurrent: 2, jobs: [running, waiting], updatedAt: start,
+  }))
+  const run = join(directory, 'legacy-run')
+  await mkdir(run)
+  await writeFile(join(run, 'run.json'), JSON.stringify({
+    status: 'running', start_time: start, targets_info: [{ original: 'legacy.test' }],
+  }))
+  await writeFile(runtime, JSON.stringify({
+    pid: process.pid, strixPid: process.pid, runId: 'legacy-run', startedAt: start,
+  }))
+  const migrated = await readQueue(directory)
+  assert.deepEqual(migrated.jobs.map(job => job.id), ['legacy-active', 'next-job'])
+  await wait(1100)
+  const blocked = await readQueue(directory)
+  assert.equal(blocked.jobs[0].status, 'running')
+  assert.equal(blocked.jobs[0].runId, 'legacy-run')
+  assert.equal(blocked.jobs[1].status, 'queued')
+  assert.equal(blocked.safety.blocked, true)
+  await assert.rejects(() => readFile(kittyLog), error => error.code === 'ENOENT')
+  const database = new DatabaseSync(join(parent, '.strix-ui-queue.sqlite'), { readOnly: true })
+  assert.equal(database.prepare('SELECT count(*) AS count FROM jobs').get().count, 2)
+  database.close()
+  const endedAt = new Date().toISOString()
+  await writeFile(runtime, JSON.stringify({
+    pid: process.pid, strixPid: process.pid, runId: 'legacy-run', startedAt: start,
+    endedAt, exitCode: 2, recordedStatus: 'completed',
+  }))
+  await writeFile(join(run, 'run.json'), JSON.stringify({
+    status: 'completed', start_time: start, end_time: endedAt,
+    targets_info: [{ original: 'legacy.test' }],
+  }))
+  const complete = await until(() => readQueue(directory), queue => queue.jobs.every(job => job.status === 'completed'))
+  assert.equal(complete.jobs[0].runId, 'legacy-run')
+  assert.equal(complete.jobs[0].exitCode, 2)
+  assert.ok(complete.jobs[1].runId)
+  assert.equal((await readFile(kittyLog, 'utf8')).length, 1)
+})
+
 test('state directory cannot escape through a symlink', async t => {
   const { directory, parent } = await setup(t)
   const outside = join(parent, 'outside')
@@ -133,6 +262,11 @@ test('state directory cannot escape through a symlink', async t => {
   await symlink(outside, join(directory, '.strix-ui'))
   await assert.rejects(() => readQueue(directory), e => e.status === 422)
   await assert.rejects(() => sendCommand(directory, { type: 'settings', maxConcurrent: 2 }), e => e.status === 422)
+  await rm(join(directory, '.strix-ui'))
+  const outsideDatabase = join(outside, 'queue.sqlite')
+  await writeFile(outsideDatabase, '')
+  await symlink(outsideDatabase, join(parent, '.strix-ui-queue.sqlite'))
+  await assert.rejects(() => readQueue(directory), e => e.status === 422)
 })
 
 test('concurrent scans of the same target wait so their generated run folders stay linked', async t => {
@@ -150,17 +284,20 @@ test('concurrent scans of the same target wait so their generated run folders st
   assert.ok(complete.jobs[1].startedAt <= complete.jobs[2].startedAt)
 })
 
-test('two distinct targets use both concurrency slots while the next job waits', async t => {
-  const { directory } = await setup(t)
+test('even with multiple configured slots, queued scans launch serially', async t => {
+  const { directory, kittyLog } = await setup(t)
   await sendCommand(directory, { type: 'settings', maxConcurrent: 2 })
   await sendCommand(directory, { type: 'enqueue', targets: ['one.test', 'two.test', 'three.test'] })
-  const active = await until(() => readQueue(directory), queue =>
-    queue.jobs.filter(job => job.status === 'running').length === 2)
+  const active = await until(() => readQueue(directory), queue => queue.jobs[0].status === 'running')
+  assert.equal(active.jobs.filter(job => ['running', 'starting'].includes(job.status)).length, 1)
+  assert.equal(active.jobs[1].status, 'queued')
   assert.equal(active.jobs[2].status, 'queued')
+  assert.equal((await readFile(kittyLog, 'utf8')).length, 1)
   const finished = await until(() => readQueue(directory), queue =>
     queue.jobs.every(job => job.status === 'completed'))
-  assert.ok(finished.jobs[1].startedAt < finished.jobs[0].endedAt)
-  assert.ok(finished.jobs[2].startedAt >= [finished.jobs[0].endedAt, finished.jobs[1].endedAt].sort()[0])
+  assert.equal((await readFile(kittyLog, 'utf8')).length, 3)
+  assert.ok(finished.jobs[0].endedAt <= finished.jobs[1].startedAt)
+  assert.ok(finished.jobs[1].endedAt <= finished.jobs[2].startedAt)
 })
 
 test('launching from a folder with another name is rejected', async t => {
@@ -229,12 +366,15 @@ test('idle manager exits and a later enqueue starts the queue again', async t =>
 })
 
 test('manager retires promptly with a large completed job history', async t => {
-  const { directory } = await setup(t)
+  const { directory, parent } = await setup(t)
   const jobs = Array.from({ length: 3000 }, (_, index) => ({
     id: String(index), target: 'past-' + index, baseCommand: 'strix -n', status: 'completed',
     createdAt: '2026-01-01T00:00:00.000Z', startedAt: '2026-01-01T00:00:01.000Z',
     endedAt: '2026-01-01T00:00:02.000Z', runId: 'past-' + index, error: null, exitCode: 0,
   }))
+  jobs.at(-1).status = 'failed'
+  jobs.at(-1).error = 'pre-migration failure'
+  jobs.at(-1).runId = null
   await mkdir(join(directory, '.strix-ui'))
   await writeFile(join(directory, '.strix-ui', 'queue.json'), JSON.stringify({
     schemaVersion: 1, maxConcurrent: 1, jobs, updatedAt: '2026-01-01T00:00:02.000Z',
@@ -244,5 +384,11 @@ test('manager retires promptly with a large completed job history', async t => {
   assert.equal(queue.jobs.length, jobs.length)
   assert.equal(queue.jobs[0].position, null)
   assert.equal(queue.jobs.at(-1).position, null)
+  assert.equal(queue.jobs.at(-1).status, 'failed')
+  assert.equal(queue.jobs.at(-1).error, 'pre-migration failure')
   assert.ok(pid > 0)
+  const database = new DatabaseSync(join(parent, '.strix-ui-queue.sqlite'), { readOnly: true })
+  assert.equal(database.prepare('PRAGMA quick_check').get().quick_check, 'ok')
+  assert.equal(database.prepare('SELECT count(*) AS count FROM jobs').get().count, jobs.length)
+  database.close()
 })

@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { createApp } from '../server/index.mjs'
 import { readQueue } from '../server/worker.mjs'
@@ -96,12 +97,35 @@ test('HTTP launch API keeps draining the queue after the server closes', async t
     target: 'invalid.test', baseCommand: 'strix -n; other-command',
   })).status, 400)
   assert.equal((await api('/api/queue')).body.jobs.length, 0)
+  const external = join(directory, 'external-running')
+  await mkdir(external)
+  const externalStart = new Date().toISOString()
+  await writeFile(join(external, 'run.json'), JSON.stringify({
+    status: 'running', start_time: externalStart,
+    targets_info: [{ original: 'external.test' }],
+  }))
+  assert.equal((await api('/api/settings', 'PATCH', { maxConcurrent: 2 })).body.maxConcurrent, 2)
   const baseCommand = 'strix -n --scan-mode quick --target={target}'
   const added = await api('/api/jobs', 'POST', { targets: ['first.test', 'second.test'], baseCommand })
   assert.equal(added.status, 201)
   assert.equal(added.body.jobs.length, 2)
   assert.ok(added.body.jobs.every(job => job.baseCommand === baseCommand))
+  const database = new DatabaseSync(join(parent, '.strix-ui-queue.sqlite'), { readOnly: true })
+  assert.equal(database.prepare('PRAGMA quick_check').get().quick_check, 'ok')
+  assert.equal(database.prepare('SELECT count(*) AS count FROM jobs').get().count, 2)
+  database.close()
   assert.equal((await api('/api/jobs')).body.jobs.length, 2)
+  await pause(1200)
+  const blocked = await api('/api/queue')
+  assert.ok(blocked.body.jobs.every(job => job.status === 'queued'))
+  assert.equal(blocked.body.safety.blocked, true)
+  assert.ok(blocked.body.safety.activeRuns.some(run => run.id === 'external-running'))
+  assert.equal((await api('/api/settings')).body.safety.blocked, true)
+  await assert.rejects(() => readFile(join(parent, 'kitty-args.jsonl')), error => error.code === 'ENOENT')
+  await writeFile(join(external, 'run.json'), JSON.stringify({
+    status: 'completed', start_time: externalStart, end_time: new Date().toISOString(),
+    targets_info: [{ original: 'external.test' }],
+  }))
   const running = await until(() => api('/api/queue').then(response => response.body),
     queue => queue.jobs[0].status === 'running' && queue.jobs[1].status === 'queued')
   assert.equal(running.worker.running, true)

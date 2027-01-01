@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react'
 import {
-  ArrowLeft, ChartNoAxesCombined, ChevronRight, Download, FileText, FolderOpen, Globe, ShieldAlert, TriangleAlert,
+  Activity as ActivityIcon, ArrowLeft, ChartNoAxesCombined, ChevronRight, Download, FileText, FolderOpen, Globe, ShieldAlert, TriangleAlert,
 } from 'lucide-react'
 import {
   duration, fileUrl, formatSize, hasFile, runHref, severities, target, titleCase,
@@ -8,6 +8,7 @@ import {
 } from './model'
 import { Empty, Filter, RunLabel, SearchBox, Severity, SortHead, Stamp, Status, usePage } from './shared'
 import { Files } from './Files'
+import { Activity } from './Activity'
 import { Coverage } from './Coverage'
 import { FindingDetail, Report, reportPath } from './Reader'
 import './results.css'
@@ -114,6 +115,7 @@ export function RunDetail({ run, route, refresh }: { run: Run; route: Route; ref
     { id: 'findings', name: 'Findings', icon: ShieldAlert, count: run.findings.length },
     { id: 'report', name: 'Report', icon: FileText },
     { id: 'coverage', name: 'Coverage', icon: ChartNoAxesCombined },
+    { id: 'activity', name: 'Activity', icon: ActivityIcon },
     { id: 'files', name: 'Files', icon: FolderOpen, count: run.files.length }
   ]
   return <>
@@ -133,6 +135,7 @@ export function RunDetail({ run, route, refresh }: { run: Run; route: Route; ref
     {tab === 'files' ? <Files run={run} path={sub} /> :
       tab === 'report' ? <Report run={run} /> :
       tab === 'coverage' ? <Coverage run={run} route={route} /> :
+      tab === 'activity' ? <Activity run={run} route={route} /> :
       sub ? <FindingDetail run={run} id={sub} /> :
       <Findings route={route} runs={[run]} scope={run} />}
   </>

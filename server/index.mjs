@@ -29,6 +29,22 @@ function json(res, data, status = 200) {
   res.end(JSON.stringify(data))
 }
 
+// Avoid a second, potentially very large, copy of the entire run index or
+// SQLite page. pipeline observes HTTP backpressure and stops on disconnect.
+async function jsonRows(res, metadata, key, rows) {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8')
+  if (res.req.method === 'HEAD') return res.end()
+  await pipeline(function* () {
+    yield JSON.stringify(metadata).slice(0, -1) + ',"' + key + '":['
+    let separator = ''
+    for (const row of rows) {
+      yield separator + JSON.stringify(row)
+      separator = ','
+    }
+    yield ']}'
+  }, res)
+}
+
 async function serveFile(res, file, type) {
   res.setHeader('Content-Type', type)
   await pipeline(file.createReadStream(), res)
@@ -67,7 +83,8 @@ async function artifact(res, directory, route, params) {
   try {
     if (route === '/api/table') {
       if (path !== '.state/agents.db') throw invalid('Expected .state/agents.db')
-      return json(res, await readTable(join(directory, run, path), params))
+      return await readTable(join(directory, run, path), params,
+        (metadata, rows) => jsonRows(res, metadata, 'rows', rows))
     }
     if (params.get('download') === '1') {
       const name = encodeURIComponent(basename(path)).replaceAll("'", '%27')
@@ -85,6 +102,14 @@ async function artifact(res, directory, route, params) {
 
 export function createApp(directory, assets = dist) {
   let previous = []
+  let indexing
+  const status = id => runStatus(directory, id, previous.find(run => run.id === id))
+  // Tabs polling the same directory share the in-flight filesystem walk.
+  async function refresh() {
+    indexing ??= listRuns(directory, previous).finally(() => { indexing = null })
+    previous = (await indexing).runs
+    return previous
+  }
   return createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -129,7 +154,7 @@ export function createApp(directory, assets = dist) {
           const queue = await readQueue(directory)
           const job = queue.jobs.find(job => job.id === id)
           if (!job) throw invalid('Job unavailable', 404)
-          const progress = job.runId ? await runStatus(directory, job.runId).catch(() => null) : null
+          const progress = job.runId ? await status(job.runId).catch(() => null) : null
           return json(res, { ...job, progress })
         }
         if (req.method === 'PATCH') {
@@ -145,16 +170,14 @@ export function createApp(directory, assets = dist) {
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw invalid('Method not allowed', 405)
       if (pathname === '/api/runs') {
-        const index = await listRuns(directory, previous)
-        previous = index.runs
-        return json(res, index)
+        return await jsonRows(res, { directory }, 'runs', await refresh())
       }
       const progress = pathname.match(/^\/api\/runs\/([^/]+)\/(status|log)$/)
       if (progress) {
         const id = decodeURIComponent(progress[1])
         checkRun(id)
         if (progress[2] === 'log') return json(res, await readLog(directory, id, searchParams))
-        return json(res, await runStatus(directory, id, previous.find(run => run.id === id)))
+        return json(res, await status(id))
       }
       if (pathname === '/api/file' || pathname === '/api/table') {
         return await artifact(res, directory, pathname, searchParams)

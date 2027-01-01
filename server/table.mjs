@@ -9,7 +9,7 @@ const tables = new Map([
   ['agent_sessions', ['session_id', 'created_at', 'updated_at']],
 ])
 
-export async function readTable(filename, params) {
+export async function readTable(filename, params, send) {
   const table = params.get('table') ?? 'agent_messages'
   const columns = tables.get(table)
   const offset = Number(params.get('offset') ?? 0)
@@ -42,11 +42,13 @@ export async function readTable(filename, params) {
     }
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON')
     const total = db.prepare(`SELECT count(*) AS total FROM ${table} ${where}`).get(...args).total
+    // A single message can be much larger than an ordinary result row. Keep
+    // the snapshot open until the response has consumed the page iterator.
     const rows = db.prepare(`
       SELECT ${columns.join(', ')} FROM ${table} ${where}
       ORDER BY ${order} LIMIT ? OFFSET ?
-    `).all(...args, limit, offset)
-    return { table, columns, rows, total, offset, limit }
+    `).iterate(...args, limit, offset)
+    return await send({ table, columns, total, offset, limit }, rows)
   } catch {
     throw invalid('Unable to read this agent database', 422)
   } finally {

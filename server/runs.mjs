@@ -1,6 +1,9 @@
 import { constants } from 'node:fs'
-import { lstat, open, readdir } from 'node:fs/promises'
+import { lstat, open, opendir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import Papa from 'papaparse'
+import { readIndexJson } from './index-json.mjs'
 
 export function invalid(message, status = 400) {
   return Object.assign(new Error(message), { status })
@@ -28,13 +31,12 @@ export async function openFile(root, relative) {
   }
 }
 
-async function listFiles(root, warnings, dir = '') {
-  const files = []
-  for (const entry of await readdir(join(root, dir), { withFileTypes: true })) {
+async function listFiles(root, warnings, dir = '', files = []) {
+  for await (const entry of await opendir(join(root, dir))) {
     const path = dir ? `${dir}/${entry.name}` : entry.name
     try {
       if (entry.isDirectory()) {
-        files.push(...await listFiles(root, warnings, path))
+        await listFiles(root, warnings, path, files)
       } else if (entry.isFile()) {
         const stat = await lstat(join(root, path))
         if (stat.isFile()) files.push({ path, size: stat.size, modified: stat.mtime.toISOString() })
@@ -71,46 +73,58 @@ function finding(entry, index) {
 }
 
 // Older runs can consist of the Markdown reports and a CSV index only.
-function markdownFinding(path, body) {
-  const header = body.split(/^## /m, 1)[0]
-  const fields = Object.fromEntries(header.matchAll(/^\*\*([^:]+):\*\*[ \t]*(.*)$/gm)
-    .map(([, key, value]) => [key.toLowerCase(), value]))
+async function markdownFinding(file, path) {
+  const fields = {}
+  for await (const line of file.readLines()) {
+    if (line.startsWith('## ')) break
+    if (!fields.title && line.startsWith('# ')) fields.title = line.slice(2)
+    const match = line.match(/^\*\*([^:]+):\*\*[ \t]*(.*)$/)
+    if (match) fields[match[1].toLowerCase()] = match[2]
+  }
   return {
     ...fields,
     id: fields.id || basename(path, '.md'),
-    title: header.match(/^# (.+)$/m)?.[1],
     timestamp: fields.found,
   }
 }
 
-function csvFindings(body) {
-  const rows = body.trim().split(/\r?\n/).map(line =>
-    Array.from(line.matchAll(/(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g),
-      ([, quoted, plain]) => quoted?.replaceAll('""', '"') ?? plain))
-  const keys = rows.shift()
-  return rows.filter(row => row.length > 1).map(row =>
-    Object.fromEntries(keys.map((key, i) => [key, row[i]])))
+async function csvFindings(file, reports) {
+  const csv = Papa.parse(Papa.NODE_STREAM_INPUT, { header: true, delimiter: ',', skipEmptyLines: true })
+  await pipeline(file.createReadStream({ encoding: 'utf8' }), csv, async rows => {
+    for await (const row of rows) {
+      if (row.id && !reports.has(row.id)) reports.set(row.id, finding(row, reports.size))
+    }
+  })
+}
+
+const markdownPath = /^vulnerabilities\/[^/]+\.md$/i
+const indexFile = ({ path }) => path === 'run.json' || path === 'vulnerabilities.json' ||
+  path === 'vulnerabilities.csv' || path === 'penetration_test_report.md' || markdownPath.test(path)
+
+function unchanged(previous, files) {
+  return previous.length === files.length && files.every((file, i) => {
+    const old = previous[i]
+    return old.path === file.path && old.size === file.size && old.modified === file.modified
+  })
 }
 
 async function describeRun(directory, id, previous) {
   const warnings = []
   const files = (await listFiles(join(directory, id), warnings))
     .sort((a, b) => a.path.localeCompare(b.path))
-  // Re-stat the tree on each refresh, but avoid parsing large, unchanged
-  // run.json files. Partial reads are always retried on the next poll.
-  if (previous && !warnings.length && !previous.warnings.length &&
-      previous.files.length === files.length && files.every((file, i) => {
-        const old = previous.files[i]
-        return old.path === file.path && old.size === file.size && old.modified === file.modified
-      })) return previous
+  // A live log or agents.db write changes the file inventory, but does not
+  // invalidate run metadata. Partial reads are retried on the next poll.
+  if (previous && !warnings.length && !previous.warnings.length) {
+    if (unchanged(previous.files, files)) return previous
+    if (unchanged(previous.files.filter(indexFile), files.filter(indexFile))) return { ...previous, files }
+  }
   const paths = new Set(files.map(file => file.path))
-  const read = async path => {
+  const read = async (path, parse) => {
     if (!paths.has(path)) return
     try {
       const file = await openFile(directory, `${id}/${path}`)
       try {
-        const body = await file.readFile('utf8')
-        return path.endsWith('.json') ? JSON.parse(body) : body
+        return await parse(file, path)
       } finally {
         await file.close()
       }
@@ -119,23 +133,22 @@ async function describeRun(directory, id, previous) {
     }
   }
 
-  const run = await read('run.json') ?? {}
-  const data = await read('vulnerabilities.json')
-  let entries = Array.isArray(data) ? data : data?.vulnerabilities
-  if (!Array.isArray(entries)) {
+  const run = await read('run.json', readIndexJson) ?? {}
+  const data = await read('vulnerabilities.json', readIndexJson)
+  const entries = Array.isArray(data) ? data : data?.vulnerabilities
+  let findings
+  if (Array.isArray(entries)) findings = entries.map(finding)
+  else {
     if (data != null) warnings.push('Unrecognized vulnerabilities.json format')
     const reports = new Map()
     for (const path of paths) {
-      if (!/^vulnerabilities\/[^/]+\.md$/i.test(path)) continue
-      const entry = markdownFinding(path, await read(path) ?? '')
-      reports.set(entry.id, entry)
+      if (!markdownPath.test(path)) continue
+      const entry = await read(path, markdownFinding) ?? { id: basename(path, '.md') }
+      reports.set(entry.id, finding(entry, reports.size))
     }
-    for (const row of csvFindings(await read('vulnerabilities.csv') ?? '')) {
-      if (row.id && !reports.has(row.id)) reports.set(row.id, row)
-    }
-    entries = [...reports.values()]
+    await read('vulnerabilities.csv', file => csvFindings(file, reports))
+    findings = [...reports.values()]
   }
-  const findings = entries.map(finding)
   const targets = (Array.isArray(run.targets_info) ? run.targets_info : [])
     .map(target => text(target) || text(target?.original) || text(target?.details?.target_url))
     .filter(Boolean)
@@ -187,7 +200,7 @@ export async function runStatus(directory, id, previous) {
 export async function listRuns(directory, previous = []) {
   const byId = new Map(previous.map(run => [run.id, run]))
   const runs = []
-  for (const dir of await readdir(directory, { withFileTypes: true })) {
+  for await (const dir of await opendir(directory)) {
     if (!dir.isDirectory() || dir.name.startsWith('.')) continue
     try {
       runs.push(await describeRun(directory, dir.name, byId.get(dir.name)))

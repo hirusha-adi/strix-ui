@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { once } from 'node:events'
 import { createApp } from '../server/index.mjs'
+import { listRuns } from '../server/runs.mjs'
 
 async function setup(t) {
   const root = await mkdtemp(join(tmpdir(), 'strix-ui-'))
@@ -63,6 +64,57 @@ test('lists run summaries and picks up new results without a restart', async t =
   assert.deepEqual(runs[0].files.map(f => f.path), ['run.json', 'vulnerabilities.json'])
 })
 
+test('indexes large usage histories and finding bodies without dropping rows or changing source files', async t => {
+  const { run, get } = await setup(t)
+  const detail = 'x'.repeat(2 * 1024 * 1024)
+  const title = 'A'.repeat(65_536) + ' ✓'
+  const entries = [
+    { id: 'first', description: detail, title, cvss: 5, target: 'example.org', severity: 'Medium' },
+    { description: 'No title' },
+    { id: 'last', endpoint: '/example', timestamp: '2026-01-01 10:00:00 UTC' },
+  ]
+  await writeFile(join(run, 'run.json'), JSON.stringify({
+    llm_usage: { request_usage_entries: [{ body: detail }], requests: 123, total_tokens: 456, observed_cost: 7.89 },
+    status: 'running', run_name: 'Large scan', scan_mode: 'deep',
+    targets_info: ['first', { original: 'second' }, { details: { target_url: 'third' } }],
+    scan_results: { executive_summary: '', technical_analysis: detail },
+  }))
+  for (const data of [entries, { vulnerabilities: entries }]) {
+    const original = JSON.stringify(data)
+    await writeFile(join(run, 'vulnerabilities.json'), original)
+    const { runs: [result] } = await (await get('/api/runs')).json()
+    assert.deepEqual(result.warnings, [])
+    assert.equal(result.name, 'Large scan')
+    assert.equal(result.mode, 'deep')
+    assert.equal(result.status, 'running')
+    assert.equal(result.hasSummary, true)
+    assert.deepEqual(result.targets, ['first', 'second', 'third'])
+    assert.deepEqual(result.usage, { requests: 123, tokens: 456, cost: 7.89 })
+    assert.deepEqual(result.findings.map(f => f.id), ['first', 'vuln-0002', 'last'])
+    assert.equal(result.findings[0].title, title)
+    assert.equal(result.findings[0].cvss, 5)
+    assert.equal(result.findings[0].severity, 'medium')
+    assert.equal(result.findings[2].timestamp, '2026-01-01T10:00:00.000Z')
+    assert.equal(result.findings[2].endpoint, '/example')
+    const source = await get('/api/file?run=run+1&path=vulnerabilities.json')
+    assert.equal(await source.text(), original)
+  }
+})
+
+test('reuses indexed findings after a log append and invalidates them after a metadata edit', async t => {
+  const { run, directory } = await setup(t)
+  const path = join(run, 'vulnerabilities.json')
+  await writeFile(path, '[{"id":"first"}]')
+  const initial = await listRuns(directory)
+  await appendFile(join(run, 'strix.log'), 'update')
+  const refreshed = await listRuns(directory, initial.runs)
+  assert.equal(refreshed.runs[0].findings, initial.runs[0].findings)
+  assert.equal(refreshed.runs[0].files.find(f => f.path === 'strix.log').size, 6)
+  await writeFile(path, '[{"id":"first"},{"id":"last"}]')
+  const changed = await listRuns(directory, refreshed.runs)
+  assert.equal(changed.runs[0].findings.length, 2)
+})
+
 test('handles incomplete JSON with Markdown and CSV fallbacks', async t => {
   const { run, get } = await setup(t)
   await writeFile(join(run, 'run.json'), '{')
@@ -79,6 +131,16 @@ test('handles incomplete JSON with Markdown and CSV fallbacks', async t => {
   assert.equal(result.findings[0].cvss, 5.8)
   assert.equal(result.findings[0].severity, 'medium')
   assert.equal(result.findings[1].title, 'Second, older')
+})
+
+test('streams legacy CSV over chunk boundaries and preserves quoted newlines', async t => {
+  const { run, get } = await setup(t)
+  const rows = Array.from({ length: 2500 }, (_, i) => i + ',"Example, ""' + i + '""\nsecond line",low')
+  await writeFile(join(run, 'vulnerabilities.csv'), 'id,title,severity\n' + rows.join('\n'))
+  const { runs: [item] } = await (await get('/api/runs')).json()
+  assert.deepEqual(item.warnings, [])
+  assert.equal(item.findings.length, rows.length)
+  assert.equal(item.findings.at(-1).title, 'Example, "2499"\nsecond line')
 })
 
 test('serves UI assets separately and prevents execution of scan HTML', async t => {
@@ -135,6 +197,25 @@ test('paginates only Strix agent tables, with no database side effects', async t
   assert.equal((await get(url + 'sqlite_schema')).status, 400)
   assert.equal((await get(url + 'agent_messages&limit=-1')).status, 400)
   assert.deepEqual(await readdir(state), ['agents.db'])
+})
+
+test('streams complete oversized message pages and handles empty responses', async t => {
+  const { run, get } = await setup(t)
+  const state = join(run, '.state')
+  await mkdir(state)
+  const db = new DatabaseSync(join(state, 'agents.db'))
+  db.exec('CREATE TABLE agent_messages (id INTEGER PRIMARY KEY, session_id TEXT, message_data TEXT, created_at TEXT)')
+  const insert = db.prepare("INSERT INTO agent_messages VALUES (?, 'A', ?, '')")
+  const body = '✓'.repeat(128 * 1024)
+  for (let i = 0; i < 8; i++) insert.run(i, body + i)
+  db.close()
+  const url = '/api/table?run=run+1&path=.state/agents.db&table=agent_messages'
+  assert.equal((await get(url, { method: 'HEAD' })).status, 200)
+  const page = await (await get(url + '&offset=1&limit=7')).json()
+  assert.equal(page.total, 8)
+  assert.equal(page.rows.length, 7)
+  for (const row of page.rows) assert.equal(row.message_data, body + row.id)
+  assert.deepEqual((await (await get(url + '&offset=8')).json()).rows, [])
 })
 
 test('refreshes changed runs and discards removed runs from the index', async t => {

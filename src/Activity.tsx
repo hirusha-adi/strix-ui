@@ -90,7 +90,7 @@ export function Activity({ run, route }: { run: Run; route: Route }) {
       {run.usage.cost > 0 && <div><small>Cost</small><b>${run.usage.cost.toFixed(2)}</b></div>}
       <div className="inline">
         {hasFile(run, 'run.json') && <a className="action" href={runHref(run.id, 'files', 'run.json')}><FileJson size={16} />Run data</a>}
-        {hasFile(run, 'strix.log') && <a className="action" href={runHref(run.id, 'files', 'strix.log')}><ScrollText size={16} />Log</a>}
+        {hasFile(run, 'strix.log') && <a className="action" href={runHref(run.id, 'logs')}><ScrollText size={16} />Log</a>}
       </div>
     </div>
     {!path ? <Empty title="No activity files for this run" /> : <>

@@ -3,7 +3,7 @@ import {
   List, ScanLine, ShieldAlert,
 } from 'lucide-react'
 import {
-  distribution, duration, elapsed, runHref, severities, target, titleCase,
+  distribution, duration, elapsed, openRunHref, severities, target, titleCase,
   type Finding, type Route, type Run,
 } from './model'
 import { Empty, Filter, RunLabel, SearchBox, SeverityBar, SortHead, Stamp, Status, usePage } from './shared'
@@ -102,8 +102,8 @@ function RunTable({ runs, route }: { runs: Run[]; route: Route }) {
         <SortHead name="duration" className="duration-col" route={route}>Duration</SortHead>
         <th className="go-col" />
       </tr></thead>
-      <tbody>{runs.map(run => <tr key={run.id} onClick={() => location.hash = runHref(run.id)}>
-        <td><RunLabel run={run} /></td>
+      <tbody>{runs.map(run => <tr key={run.id} onClick={() => location.hash = openRunHref(run)}>
+        <td><RunLabel run={run} href={openRunHref(run)} /></td>
         <td><Status value={run.status} /></td>
         <td className="mode-col"><Mode run={run} /></td>
         <td><FindingCount findings={run.findings} /></td>
@@ -117,8 +117,8 @@ function RunTable({ runs, route }: { runs: Run[]; route: Route }) {
 
 function RunCards({ runs }: { runs: Run[] }) {
   return <div className="run-grid">{runs.map(run =>
-    <div key={run.id} className="card run-tile" onClick={() => location.hash = runHref(run.id)}>
-      <div className="tile-heading"><RunLabel run={run} /><ChevronRight size={18} /></div>
+    <div key={run.id} className="card run-tile" onClick={() => location.hash = openRunHref(run)}>
+      <div className="tile-heading"><RunLabel run={run} href={openRunHref(run)} /><ChevronRight size={18} /></div>
       <div className="tile-row"><Status value={run.status} /><Mode run={run} /></div>
       <div className="tile-row"><span>Findings</span><FindingCount findings={run.findings} /></div>
       <div className="tile-row"><Stamp time={run.startTime} /><span>{duration(run)}</span></div>

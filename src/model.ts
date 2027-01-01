@@ -162,3 +162,7 @@ export function useRoute() {
 }
 
 export type Route = ReturnType<typeof useRoute>
+
+export function openRunHref(run: Run) {
+  return runHref(run.id, run.status === 'running' ? 'logs' : 'findings')
+}

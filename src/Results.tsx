@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react'
 import {
-  Activity as ActivityIcon, ArrowLeft, ChartNoAxesCombined, ChevronRight, Download, FileText, FolderOpen, Globe, ShieldAlert, TriangleAlert,
+  Activity as ActivityIcon, ArrowLeft, ChartNoAxesCombined, ChevronRight, Download, FileText, FolderOpen, Globe, ShieldAlert, Terminal, TriangleAlert,
 } from 'lucide-react'
 import {
   duration, fileUrl, formatSize, hasFile, runHref, severities, target, titleCase,
@@ -8,6 +8,7 @@ import {
 } from './model'
 import { Empty, Filter, RunLabel, SearchBox, Severity, SortHead, Stamp, Status, usePage } from './shared'
 import { Files } from './Files'
+import { Logs } from './Logs'
 import { Activity } from './Activity'
 import { Coverage } from './Coverage'
 import { FindingDetail, Report, reportPath } from './Reader'
@@ -104,7 +105,7 @@ export function Reports({ runs, route }: ListProps) {
 }
 
 export function RunDetail({ run, route, refresh }: { run: Run; route: Route; refresh: ReactNode }) {
-  const tab = route.parts[2] || 'findings'
+  const tab = route.parts[2] || (run.status === 'running' ? 'logs' : 'findings')
   const sub = route.parts[3]
   const previous = new URLSearchParams(route.params)
   const from = previous.get('from')
@@ -113,6 +114,7 @@ export function RunDetail({ run, route, refresh }: { run: Run; route: Route; ref
     from === 'run' ? [runHref(run.id),'Run findings'] :
     from === 'reports' ? ['#/reports','Reports'] : ['#/runs','Scan runs']
   const tabs = [
+    { id: 'logs', name: 'Logs', icon: Terminal },
     { id: 'findings', name: 'Findings', icon: ShieldAlert, count: run.findings.length },
     { id: 'report', name: 'Report', icon: FileText },
     { id: 'coverage', name: 'Coverage', icon: ChartNoAxesCombined },
@@ -134,6 +136,7 @@ export function RunDetail({ run, route, refresh }: { run: Run; route: Route; ref
       </a>)}
     </nav>
     {tab === 'files' ? <Files run={run} path={sub} /> :
+      tab === 'logs' ? <Logs run={run} /> :
       tab === 'report' ? <Report run={run} /> :
       tab === 'coverage' ? <Coverage run={run} route={route} /> :
       tab === 'activity' ? <Activity run={run} route={route} /> :

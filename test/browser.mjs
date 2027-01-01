@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
@@ -36,6 +36,7 @@ test('browses results and picks up new files in an initially empty directory', a
   const run = join(directory, 'example #1')
   await mkdir(join(run, '.state'), { recursive: true })
   const write = (path, data) => writeFile(join(run, path), typeof data === 'string' ? data : JSON.stringify(data))
+  await write('strix.log', '2027-01-01 12:00:00.123 INFO    Example run started\n')
   await write('run.json', {
     status: 'running', start_time: new Date(), scan_mode: 'deep',
     targets_info: [{ original: 'example.org' }],
@@ -55,6 +56,19 @@ test('browses results and picks up new files in an initially empty directory', a
   await text('example.org').waitFor()
   await button('Grid view').click()
   await page.locator('.run-tile').click()
+  await text('Example run started').waitFor()
+  await button('Pause').click()
+  await appendFile(join(run, 'strix.log'), 'A new log line\n')
+  await button('Resume').click()
+  await text('A new log line').waitFor()
+  await page.getByPlaceholder('Filter recent lines...').fill('new log')
+  await text('Example run started').waitFor({ state: 'hidden' })
+  await button('Clear search').click()
+  await text('Example run started').waitFor()
+  await write('strix.log', 'Log reset\n')
+  await text('Log reset').waitFor()
+  await text('A new log line').waitFor({ state: 'hidden' })
+  await tab('Findings').click()
   await text('First finding').waitFor()
   await page.getByLabel('All severities').selectOption('low')
   assert.equal(await page.locator('.finding-link').count(), 1)

@@ -90,14 +90,15 @@ function LogLine({ line }: { line: string }) {
 }
 
 export function Logs({ run }: { run: Run }) {
-  const [paused, setPaused] = useState(false)
+  const running = run.status === 'running'
+  const [pauseRequested, setPaused] = useState(false)
+  const paused = running && pauseRequested
   const [follow, setFollow] = useState(true)
   const [wrap, setWrap] = useState(() => localStorage.getItem('wrapLogs') !== 'off')
   const [query, setQuery] = useState('')
   const viewport = useRef<HTMLDivElement>(null)
   const seconds = Number(localStorage.getItem('logInterval')) || 2
   const { stream, error } = useLog(run, paused, [1, 2, 5, 10].includes(seconds) ? seconds : 2)
-  const running = run.status === 'running'
   const lines = useMemo(() => {
     if (!stream?.text) return []
     const needle = query.toLowerCase()
@@ -108,6 +109,7 @@ export function Logs({ run }: { run: Run }) {
     const el = viewport.current
     if (el && follow) el.scrollTop = el.scrollHeight
   }, [lines, follow, wrap])
+  const lastWrite = stream && new Date(stream.modified)
   const status = paused ? 'Paused' : error ? error : running ? 'Live' : 'End of log'
   return <section className="card log-panel" aria-label="Run logs">
     <div className="log-tools">
@@ -136,7 +138,11 @@ export function Logs({ run }: { run: Run }) {
     </div>
     <div className="log-footer">
       <span>{lines.length.toLocaleString()} {query ? 'matching' : 'recent'} {lines.length === 1 ? 'line' : 'lines'}
-        {stream && ' · ' + formatSize(stream.size)}</span>
+        {stream && ' · ' + formatSize(stream.size)}
+        {lastWrite && <time title={lastWrite.toLocaleString()} dateTime={stream.modified}>
+          {' · Last write ' + lastWrite.toLocaleTimeString('en-GB')}
+        </time>}
+      </span>
       {!follow && <button onClick={() => setFollow(true)}><ArrowDownToLine size={14} />Jump to latest</button>}
       {hasFile(run, path) && <a href={runHref(run.id, 'files', path)}>Full log <ArrowUpRight size={14} /></a>}
     </div>

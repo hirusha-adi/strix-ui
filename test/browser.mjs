@@ -68,6 +68,16 @@ test('browses results and picks up new files in an initially empty directory', a
   await write('strix.log', 'Log reset\n')
   await text('Log reset').waitFor()
   await text('A new log line').waitFor({ state: 'hidden' })
+  await button('Pause').click()
+  await write('run.json', {
+    status: 'completed', end_time: new Date(), scan_mode: 'deep',
+    targets_info: [{ original: 'example.org' }],
+    scan_results: { executive_summary: 'An embedded summary' },
+  })
+  await appendFile(join(run, 'strix.log'), 'Last line\n')
+  await button('Refresh').click()
+  await text('End of log').waitFor()
+  await text('Last line').waitFor()
   await tab('Findings').click()
   await text('First finding').waitFor()
   await page.getByLabel('All severities').selectOption('low')
@@ -105,6 +115,16 @@ test('browses results and picks up new files in an initially empty directory', a
   await button('Open navigation').click()
   await page.getByRole('navigation', { name: 'Main' }).getByText('Scan runs').click()
   await text('Total runs').waitFor()
+  await noOverflow()
+  await button('Open navigation').click()
+  await text('Local API').click()
+  await text('Run status').waitFor()
+  await noOverflow()
+  await button('Open navigation').click()
+  await text('Settings').click()
+  await page.getByLabel('Refresh live logs').selectOption('5')
+  await page.reload()
+  assert.equal(await page.getByLabel('Refresh live logs').inputValue(), '5')
   await noOverflow()
   assert.deepEqual(errors, [])
 })

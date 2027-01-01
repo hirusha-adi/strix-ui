@@ -1,6 +1,6 @@
-# Strix UI
+![Strix UI, a local web UI for running and exploring Strix scans, with a dashboard preview](docs/strix-ui-hero.png)
 
-![Strix UI Scan runs page with an hourly vulnerability timeline](docs/strix-ui-dashboard.png)
+# Strix UI
 
 A local dashboard for browsing Strix scan results and queuing new scans. **Strix UI is an independent project and is not affiliated with, endorsed by, or maintained by the developers of Strix.**
 
@@ -20,6 +20,8 @@ Open [http://127.0.0.1:4173](http://127.0.0.1:4173). To use another port, add `-
 - See every run, its status and findings, and an hourly vulnerability timeline for the last 24 hours.
 - Open a run to follow live logs, search findings, compare repeated scans, read reports and coverage, explore agent activity, and preview or download files.
 - Search, filter, sort, and page through results on desktop or mobile.
+
+![Strix UI Scan runs page with an hourly vulnerability timeline](docs/strix-ui-dashboard.png)
 
 ## Queue scans
 

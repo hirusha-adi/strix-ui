@@ -195,3 +195,16 @@ time span { color: var(--muted); margin-left: 9px; }
   .last-update, .main-nav svg { display: none; }
   .filter { padding-inline: 6px; gap: 3px; }
 }
+@media (max-width: 1060px) and (pointer: coarse) {
+  :where(input:not([type=checkbox], [type=radio]), select, textarea) { font-size: 16px !important; }
+  .action, .filter { min-height: 44px; }
+  .action.square { min-width: 44px; }
+  .search-field input { --bs-control-min-height: 44px; }
+  .search-field button {
+    display: grid; place-items: center; width: 40px; height: 40px;
+    right: 0; top: 50%; transform: translateY(-50%);
+  }
+}
+@media (max-width: 760px) and (pointer: coarse) {
+  .refresh { width: 44px; }
+}

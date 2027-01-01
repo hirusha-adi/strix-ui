@@ -29,5 +29,8 @@
     "@types/react-dom": "^19.3.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
+  },
+  "bin": {
+    "strix-ui": "server/index.mjs"
   }
 }

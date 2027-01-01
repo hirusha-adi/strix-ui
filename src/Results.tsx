@@ -76,7 +76,7 @@ export function Findings({ runs, route, scope }: ListProps & { scope?: Run }) {
 
 export function Reports({ runs, route }: ListProps) {
   const query = route.params.get('q') || ''
-  const reports = runs.filter(r => hasFile(r, reportPath))
+  const reports = runs.filter(r => r.hasSummary || hasFile(r, reportPath))
   const filtered = reports.filter(r => [...r.targets, r.name, r.id].join(' ').toLowerCase().includes(query.toLowerCase().trim()))
   const { visible, footer } = usePage(route, filtered, 'report')
   return <>
@@ -85,16 +85,17 @@ export function Reports({ runs, route }: ListProps) {
     </div>
     {visible.length ? <div className="card report-list">
       {visible.map(run => {
-        const file = run.files.find(f => f.path === reportPath)!
+        const path = hasFile(run, reportPath) ? reportPath : 'run.json'
+        const file = run.files.find(f => f.path === path)!
         const href = runHref(run.id, 'report') + '?' +
           new URLSearchParams({ ...Object.fromEntries(route.params), from: 'reports' })
         return <div className="report-entry" key={run.id}>
           <RunLabel run={run} href={href} />
-          <span>{run.findings.length} findings</span>
+          <span>{run.findings.length} {run.findings.length === 1 ? 'finding' : 'findings'}</span>
           <Stamp time={run.endTime || file.modified} />
           <a href={href} className="action"><FileText size={16} />Read report</a>
-          <a href={fileUrl(run.id, reportPath, true)} className="action square" title={'Download ' + formatSize(file.size)}
-            aria-label={'Download report for ' + target(run)} download><Download size={16} /></a>
+          <a href={fileUrl(run.id, path, true)} className="action square" title={'Download ' + path + ' · ' + formatSize(file.size)}
+            aria-label={'Download ' + path + ' for ' + target(run)} download><Download size={16} /></a>
         </div>
       })}
     </div> : <Empty title={reports.length ? 'No matching reports' : 'No final reports yet'} />}

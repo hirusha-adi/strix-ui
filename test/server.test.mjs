@@ -131,3 +131,21 @@ test('paginates only Strix agent tables, with no database side effects', async t
   assert.equal((await get(url + 'agent_messages&limit=-1')).status, 400)
   assert.deepEqual(await readdir(state), ['agents.db'])
 })
+
+test('refreshes changed runs and discards removed runs from the index', async t => {
+  const { run, directory, get } = await setup(t)
+  const read = async () => (await (await get('/api/runs')).json()).runs
+  const save = data => writeFile(join(run, 'run.json'), JSON.stringify(data))
+  await save({ status: 'running' })
+  const initial = await read()
+  assert.deepEqual(await read(), initial)
+  assert.equal(initial[0].hasSummary, false)
+  await save({ status: 'completed', scan_results: { executive_summary: 'All done' } })
+  const [finished] = await read()
+  assert.equal(finished.status, 'completed')
+  assert.equal(finished.hasSummary, true)
+  await rm(run, { recursive: true })
+  assert.deepEqual(await read(), [])
+  await mkdir(join(directory, 'new'))
+  assert.equal((await read())[0].id, 'new')
+})

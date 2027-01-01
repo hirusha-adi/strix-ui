@@ -92,9 +92,17 @@ function csvFindings(body) {
     Object.fromEntries(keys.map((key, i) => [key, row[i]])))
 }
 
-async function describeRun(directory, id) {
+async function describeRun(directory, id, previous) {
   const warnings = []
-  const files = await listFiles(join(directory, id), warnings)
+  const files = (await listFiles(join(directory, id), warnings))
+    .sort((a, b) => a.path.localeCompare(b.path))
+  // Re-stat the tree on each refresh, but avoid parsing large, unchanged
+  // run.json files. Partial reads are always retried on the next poll.
+  if (previous && !warnings.length && !previous.warnings.length &&
+      previous.files.length === files.length && files.every((file, i) => {
+        const old = previous.files[i]
+        return old.path === file.path && old.size === file.size && old.modified === file.modified
+      })) return previous
   const paths = new Set(files.map(file => file.path))
   const read = async path => {
     if (!paths.has(path)) return
@@ -138,6 +146,7 @@ async function describeRun(directory, id) {
     targets: [...new Set(targets.length ? targets : findings.map(f => f.target).filter(Boolean))],
     status: text(run.status).toLowerCase() || (paths.has('penetration_test_report.md') ? 'completed' : 'unknown'),
     mode: text(run.scan_mode) || 'unknown',
+    hasSummary: !!(run.scan_results?.executive_summary || run.scan_results?.technical_analysis),
     startTime: date(run.start_time),
     endTime: date(run.end_time),
     usage: {
@@ -146,17 +155,18 @@ async function describeRun(directory, id) {
       cost: number(usage?.cost ?? usage?.observed_cost),
     },
     findings,
-    files: files.sort((a, b) => a.path.localeCompare(b.path)),
+    files,
     warnings,
   }
 }
 
-export async function listRuns(directory) {
+export async function listRuns(directory, previous = []) {
+  const byId = new Map(previous.map(run => [run.id, run]))
   const runs = []
   for (const dir of await readdir(directory, { withFileTypes: true })) {
     if (!dir.isDirectory() || dir.name.startsWith('.')) continue
     try {
-      runs.push(await describeRun(directory, dir.name))
+      runs.push(await describeRun(directory, dir.name, byId.get(dir.name)))
     } catch (error) {
       if (error.code !== 'ENOENT') throw error
     }

@@ -3,7 +3,7 @@
   display: grid;
   grid-template-columns: clamp(258px, 25%, 314px) minmax(0, 1fr);
   gap: 16px;
-  height: max(510px, calc(100dvh - 276px));
+  height: max(410px, calc(100dvh - 314px));
   font-size: 13px;
 }
 .fx-browser, .fx-preview {

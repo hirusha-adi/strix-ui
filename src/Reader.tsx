@@ -93,7 +93,8 @@ export function FindingDetail({ run, id }: { run: Run; id: string }) {
   } else {
     const json = source === findingsPath ? parseJSON(text) : null
     const entries = Array.isArray(json) ? json : record(json).vulnerabilities
-    const item = Array.isArray(entries) && entries.find(row => row?.id === id)
+    const item = Array.isArray(entries) &&
+      (entries.find(row => row?.id === id) || entries[run.findings.indexOf(finding)])
     body = <StructuredDocument title={finding.title} data={record(item || finding)} />
   }
   return <Reader run={run} key={id} path={source} finding={finding}>{body}</Reader>

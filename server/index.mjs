@@ -56,6 +56,7 @@ async function artifact(res, directory, route, params) {
 }
 
 export function createApp(directory, assets = dist) {
+  let previous = []
   return createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -69,12 +70,16 @@ export function createApp(directory, assets = dist) {
 
     try {
       if (!/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(req.headers.host)
-          || req.headers['sec-fetch-site'] === 'cross-site') {
+          || (req.headers['sec-fetch-site'] === 'cross-site' && req.url !== '/')) {
         throw invalid('Local requests only', 403)
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw invalid('Read-only server', 405)
       const { pathname, searchParams } = new URL(req.url, 'http://localhost')
-      if (pathname === '/api/runs') return json(res, await listRuns(directory))
+      if (pathname === '/api/runs') {
+        const index = await listRuns(directory, previous)
+        previous = index.runs
+        return json(res, index)
+      }
       if (pathname === '/api/file' || pathname === '/api/table') {
         return await artifact(res, directory, pathname, searchParams)
       }

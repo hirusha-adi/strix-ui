@@ -16,6 +16,7 @@ export interface Run {
   targets: string[]
   status: string
   mode: string
+  hasSummary: boolean
   startTime: string | null
   endTime: string | null
   usage: { requests: number; tokens: number; cost: number }

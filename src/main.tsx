@@ -58,7 +58,10 @@ function useIndex(interval: number) {
 function App() {
   const route = useRoute()
   const [section, id] = route.parts
-  const [interval, setIntervalSeconds] = useState(() => Number(localStorage.getItem('refresh') ?? '15'))
+  const [interval, setIntervalSeconds] = useState(() => {
+    const saved = Number(localStorage.getItem('refresh') ?? '15')
+    return [0, 15, 30, 60].includes(saved) ? saved : 15
+  })
   const { data, error, updated, busy, refresh } = useIndex(interval)
   const current = pages.find(p => p.id === section) || pages[0]
   const run = id && data?.runs.find(r => r.id === id)

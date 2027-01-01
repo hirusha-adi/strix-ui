@@ -157,7 +157,10 @@ function DataView({ text, table, json }: { text: string, table: boolean, json: b
         table ? <table className="fx-table">
           <thead><tr>{header?.map((column, i) => <th key={i}>{column}</th>)}</tr></thead>
           <tbody>{indices.map(i => <tr key={i}>
-            {rows[i].map((cell, j) => <td key={j}><Highlight text={cell} query={query} /></td>)}
+            {rows[i].map((cell, j) => <td key={j}>
+              <span className="fx-cell-label">{header?.[j] || `Column ${j + 1}`}</span>
+              <span className="fx-cell-value"><Highlight text={cell} query={query} /></span>
+            </td>)}
           </tr>)}</tbody>
         </table> :
         <div className="fx-code">
@@ -259,11 +262,13 @@ function DatabaseView({ run, file }: { run: Run, file: RunFile }) {
         <table className="fx-table">
           <thead><tr>{data.columns.map(key => <th key={key}>{key}</th>)}</tr></thead>
           <tbody>{data.rows.map(row => <tr key={row.session_id}>
-            {data.columns.map(key => <td key={key}>{key !== 'session_id' ? row[key] :
-              <button type="button" className="fx-session" title="View messages"
-                onClick={() => selectTable('Messages', String(row.session_id))}>
-                {row.session_id} <ChevronRight size={14} />
-              </button>}
+            {data.columns.map(key => <td key={key}>
+              <span className="fx-cell-label">{key}</span>
+              <span className="fx-cell-value">{key !== 'session_id' ? row[key] :
+                <button type="button" className="fx-session" title="View messages"
+                  onClick={() => selectTable('Messages', String(row.session_id))}>
+                  {row.session_id} <ChevronRight size={14} />
+                </button>}</span>
             </td>)}
           </tr>)}</tbody>
         </table>}

@@ -68,3 +68,15 @@
   .log-hits { padding-inline: 10px; }
   .log-search-summary { padding-inline: 10px; flex-wrap: wrap; }
 }
+@media (max-width: 760px) {
+  .log-panel[data-view=history] { height: auto; overflow: visible; }
+  .log-panel[data-view=history] .log-history { overflow: visible; }
+  .log-mode button { min-height: 40px; }
+  .log-hit-context summary { display: flex; align-items: center; min-height: 40px; }
+}
+@media (max-width: 540px) {
+  .log-search-controls { grid-template-columns: minmax(0, 1fr); }
+  .log-search-controls input, .log-search-controls select { width: 100%; min-height: 44px; }
+  .log-search-query svg { bottom: 14px; }
+  .log-search-submit { min-height: 44px; }
+}

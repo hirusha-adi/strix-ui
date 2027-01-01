@@ -175,6 +175,7 @@
   white-space: pre-wrap;
 }
 .fx-table tbody tr:hover { background: var(--surface); }
+.fx-cell-label { display: none; }
 .fx-session {
   color: var(--accent);
   border: none;
@@ -203,7 +204,7 @@
     align-items: center;
     gap: 8px;
     width: 100%;
-    padding: 13px;
+    min-height: 44px; padding: 13px;
     background: none;
     color: var(--text);
     border: 0;
@@ -215,4 +216,27 @@
   .fx-message summary { flex-wrap: wrap; }
   .fx-message summary span { max-width: calc(100% - 90px); }
   .fx-code { font-size: 11.5px; }
+}
+@media (max-width: 840px) and (pointer: coarse) {
+  .fx-entry { min-height: 44px; }
+  .fx-search, .fx-controls .fx-search { height: 44px; }
+  .fx-toggle button, .fx-pager button { min-height: 40px; min-width: 40px; }
+  .fx-pager input { min-height: 40px; width: 48px; }
+}
+@media (max-width: 540px) {
+  .fx-pager { width: 100%; margin-left: 0; justify-content: center; }
+  .fx-table, .fx-table tbody, .fx-table tbody tr { display: block; width: 100%; }
+  .fx-table thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
+  .fx-table tbody tr { padding: 9px 12px; border-bottom: 1px solid var(--border); }
+  .fx-table td {
+    display: grid; grid-template-columns: minmax(0, 92px) minmax(0, 1fr); gap: 8px;
+    min-width: 0; max-width: none; padding: 5px 0; border: 0;
+    overflow-wrap: anywhere;
+  }
+  .fx-cell-label { display: block; color: var(--muted); font: 11px/1.5 var(--mono); }
+  .fx-cell-value { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .fx-table .fx-session { min-height: 36px; text-align: left; }
 }

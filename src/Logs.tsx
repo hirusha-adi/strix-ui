@@ -124,6 +124,7 @@ function Highlight({ text, query }: { text: string; query: string }) {
 }
 
 function HistorySearch({ run }: { run: Run }) {
+  const [pageSize] = useState(() => window.matchMedia('(max-width: 760px)').matches ? 20 : 50)
   const [query, setQuery] = useState('')
   const [level, setLevel] = useState('')
   const [from, setFrom] = useState('')
@@ -137,7 +138,7 @@ function HistorySearch({ run }: { run: Run }) {
   useEffect(() => {
     if (!request) return
     const controller = new AbortController()
-    const params = new URLSearchParams({ offset: String(request.offset), limit: '50' })
+    const params = new URLSearchParams({ offset: String(request.offset), limit: String(pageSize) })
     if (request.q) params.set('q', request.q)
     if (request.level) params.set('level', request.level)
     if (request.from) params.set('from', request.from)
@@ -155,7 +156,7 @@ function HistorySearch({ run }: { run: Run }) {
       .catch(reason => { if (!controller.signal.aborted) setError(reason.message || 'Could not search the log.') })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [run.id, request])
+  }, [run.id, request, pageSize])
 
   function startSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -279,7 +280,7 @@ export function Logs({ run }: { run: Run }) {
   }, [lines, follow, wrap, mode])
   const lastWrite = stream && new Date(stream.modified)
   const status = paused ? 'Paused' : error ? error : running ? 'Live' : 'End of log'
-  return <section className="card log-panel" aria-label="Run logs">
+  return <section className="card log-panel" data-view={mode} aria-label="Run logs">
     <div className="log-tools">
       <div className="log-name"><Terminal size={17} />{path}</div>
       <div className="log-mode" role="tablist" aria-label="Log view">

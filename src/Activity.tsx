@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  ArrowLeft, ArrowDown, ArrowUp, Bot, ChevronLeft, ChevronRight, Database, FileJson, GitBranch,
+  ArrowLeft, ArrowDown, ArrowUp, Bot, ChevronDown, ChevronLeft, ChevronRight, Database, FileJson, GitBranch,
   ListFilter, ListTodo, Network, ScrollText, ShieldAlert, StickyNote,
 } from 'lucide-react'
 import {
@@ -125,6 +125,7 @@ function AgentList({ entries, selected, select }: {
   entries: Entry[]; selected: string; select: (id: string) => void
 }) {
   const [search, setSearch] = useState('')
+  const [expanded, setExpanded] = useState(false)
   const rows = useMemo(() => {
     const children = new Map<string, Entry[]>()
     const ids = new Set(entries.map(e => e.id))
@@ -150,21 +151,28 @@ function AgentList({ entries, selected, select }: {
   }, [entries])
   const needle = search.trim().toLowerCase()
   const visible = needle ? rows.filter(({ entry }) => JSON.stringify(entry).toLowerCase().includes(needle)) : rows
+  const selectedName = entries.find(entry => entry.id === selected)?.title
+  const choose = (id: string) => { select(id); setExpanded(false) }
   return <nav className="card agent-list" aria-label="Agents">
-    {!!entries.length && <input type="search" className="form-control" placeholder="Filter agents..."
-      aria-label="Filter agents" value={search} onChange={e => setSearch(e.target.value)} />}
-    <button aria-pressed={!selected} onClick={() => select('')}>
-      <Network size={16} />All agents {entries.length > 0 && <small>{entries.length}</small>}
+    <button className="agent-list-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      <Bot size={16} /><span>{selectedName || 'All agents'}</span><ChevronDown size={16} />
     </button>
-    {visible.map(({ entry: e, depth }) =>
-      <button key={e.id} title={e.title} aria-pressed={selected === e.id} onClick={() => select(e.id)}
-        style={{ paddingLeft: 11 + Math.min(3, depth) * 12 }}>
-        {depth ? <GitBranch size={14} /> : <Bot size={16} />}
-        <span><strong>{e.title}</strong>
-          <small data-status={e.label.toLowerCase()}><i className="dot" />{e.label}</small>
-        </span>
-      </button>)}
-    {!visible.length && search && <small>No matching agents.</small>}
+    <div className="agent-list-content" data-expanded={expanded}>
+      {!!entries.length && <input type="search" className="form-control" placeholder="Filter agents..."
+        aria-label="Filter agents" value={search} onChange={e => setSearch(e.target.value)} />}
+      <button aria-pressed={!selected} onClick={() => choose('')}>
+        <Network size={16} />All agents {entries.length > 0 && <small>{entries.length}</small>}
+      </button>
+      {visible.map(({ entry: e, depth }) =>
+        <button key={e.id} title={e.title} aria-pressed={selected === e.id} onClick={() => choose(e.id)}
+          style={{ paddingLeft: 11 + Math.min(3, depth) * 12 }}>
+          {depth ? <GitBranch size={14} /> : <Bot size={16} />}
+          <span><strong>{e.title}</strong>
+            <small data-status={e.label.toLowerCase()}><i className="dot" />{e.label}</small>
+          </span>
+        </button>)}
+      {!visible.length && search && <small>No matching agents.</small>}
+    </div>
   </nav>
 }
 

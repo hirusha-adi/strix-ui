@@ -1,16 +1,17 @@
 import { type ReactNode } from 'react'
 import {
-  ArrowLeft, ChevronRight, Download, FileText, FolderOpen, Globe, ShieldAlert, TriangleAlert,
+  ArrowLeft, ChartNoAxesCombined, ChevronRight, Download, FileText, FolderOpen, Globe, ShieldAlert, TriangleAlert,
 } from 'lucide-react'
 import {
-  duration, fileUrl, formatSize, hasFile, runHref, severities, target, titleCase, useText,
+  duration, fileUrl, formatSize, hasFile, runHref, severities, target, titleCase,
   type Route, type Run
 } from './model'
-import { Empty, Filter, Loading, Markdown, RunLabel, SearchBox, Severity, SortHead, Stamp, Status, usePage } from './shared'
+import { Empty, Filter, RunLabel, SearchBox, Severity, SortHead, Stamp, Status, usePage } from './shared'
 import { Files } from './Files'
+import { Coverage } from './Coverage'
+import { FindingDetail, Report, reportPath } from './Reader'
 import './results.css'
 
-const reportPath = 'penetration_test_report.md'
 type ListProps = { runs: Run[]; route: Route }
 
 export function Findings({ runs, route, scope }: ListProps & { scope?: Run }) {
@@ -54,7 +55,8 @@ export function Findings({ runs, route, scope }: ListProps & { scope?: Run }) {
             <th className="go-col" />
           </tr></thead>
           <tbody>{visible.map(({ run, finding: f }) => {
-            const href = runHref(run.id, 'findings', f.id)
+            const href = runHref(run.id, 'findings', f.id) + '?' +
+              new URLSearchParams({ ...Object.fromEntries(params), from: scope ? 'run' : 'findings' })
             return <tr key={run.id + '/' + f.id} onClick={() => location.hash = href}>
               <td><Severity value={f.severity} /></td>
               <td className="finding-link"><a href={href}>{f.title}</a>
@@ -83,7 +85,8 @@ export function Reports({ runs, route }: ListProps) {
     {visible.length ? <div className="card report-list">
       {visible.map(run => {
         const file = run.files.find(f => f.path === reportPath)!
-        const href = runHref(run.id, 'report')
+        const href = runHref(run.id, 'report') + '?' +
+          new URLSearchParams({ ...Object.fromEntries(route.params), from: 'reports' })
         return <div className="report-entry" key={run.id}>
           <RunLabel run={run} href={href} />
           <span>{run.findings.length} findings</span>
@@ -98,31 +101,23 @@ export function Reports({ runs, route }: ListProps) {
   </>
 }
 
-function DocumentView({ run, path }: { run: Run; path: string }) {
-  const { text, error } = useText(run, path)
-  if (error) return <Empty title={path === reportPath ? 'No final report yet' : 'Document unavailable'}>
-    <a href={runHref(run.id, 'files')}>Browse run files</a>
-  </Empty>
-  if (text === null) return <Loading />
-  return <article className="card document-view">
-    <div className="doc-toolbar">
-      <a className="inline" href={runHref(run.id, 'files', path)}><FileText size={16} />{path}</a>
-      <a className="action" href={fileUrl(run.id, path, true)} download><Download size={16} />Download</a>
-    </div>
-    <Markdown>{text}</Markdown>
-  </article>
-}
-
 export function RunDetail({ run, route, refresh }: { run: Run; route: Route; refresh: ReactNode }) {
   const tab = route.parts[2] || 'findings'
   const sub = route.parts[3]
+  const previous = new URLSearchParams(route.params)
+  const from = previous.get('from')
+  previous.delete('from')
+  const [back, label] = from === 'findings' ? ['#/findings','All findings'] :
+    from === 'run' ? [runHref(run.id),'Run findings'] :
+    from === 'reports' ? ['#/reports','Reports'] : ['#/runs','Scan runs']
   const tabs = [
     { id: 'findings', name: 'Findings', icon: ShieldAlert, count: run.findings.length },
     { id: 'report', name: 'Report', icon: FileText },
+    { id: 'coverage', name: 'Coverage', icon: ChartNoAxesCombined },
     { id: 'files', name: 'Files', icon: FolderOpen, count: run.files.length }
   ]
   return <>
-    <a href="#/runs" className="back-link"><ArrowLeft size={15} />Scan runs</a>
+    <a href={back + (from && previous.size ? '?' + previous : '')} className="back-link"><ArrowLeft size={15} />{label}</a>
     <div className="detail-heading">
       <h1>{target(run)}</h1><Status value={run.status} />{refresh}
     </div>
@@ -136,8 +131,9 @@ export function RunDetail({ run, route, refresh }: { run: Run; route: Route; ref
       </a>)}
     </nav>
     {tab === 'files' ? <Files run={run} path={sub} /> :
-      tab === 'report' ? <DocumentView run={run} path={reportPath} /> :
-      sub ? <DocumentView run={run} path={'vulnerabilities/' + sub + '.md'} /> :
+      tab === 'report' ? <Report run={run} /> :
+      tab === 'coverage' ? <Coverage run={run} route={route} /> :
+      sub ? <FindingDetail run={run} id={sub} /> :
       <Findings route={route} runs={[run]} scope={run} />}
   </>
 }

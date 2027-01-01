@@ -17,6 +17,9 @@
 .compare-caution { display: flex; gap: 9px; align-items: flex-start; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .compare-caution svg { flex: none; margin-top: 1px; }
 .compare-group h3 { font-size: 13px; margin: 0 0 10px; }
+.compare-group { scroll-margin-top: 16px; }
+.compare-page-footer { display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; margin-top: 10px; color: var(--muted); font-size: 12px; }
 .compare-group h3 span { color: var(--muted); margin-left: 5px; }
 .compare-group > p { color: var(--muted); font-size: 12px; margin: -3px 0 12px; }
 .compare-list { overflow: hidden; }

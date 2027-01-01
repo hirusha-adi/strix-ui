@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { ArrowRight, CircleHelp, GitCompareArrows } from 'lucide-react'
+import { ArrowRight, ChevronLeft, ChevronRight, CircleHelp, GitCompareArrows } from 'lucide-react'
 import { runHref, target, type Finding, type Route, type Run } from './model'
 import { Empty, Severity, Stamp } from './shared'
 import './compare.css'
@@ -12,6 +12,31 @@ type Comparison = {
   changed: Pair[]
   unchanged: number
   uncertain: FindingRef[]
+}
+const pageSize = 15
+
+function comparisonPage<T>(items: T[], key: string, route: Route) {
+  const pages = Math.max(1, Math.ceil(items.length / pageSize))
+  const requested = Math.trunc(Number(route.params.get(key + 'Page')) || 1)
+  const page = Math.min(pages, Math.max(1, requested))
+  const start = (page - 1) * pageSize
+  const move = (next: number) => {
+    route.update({ [key + 'Page']: next === 1 ? '' : String(next) })
+    document.querySelector(`.compare-group[data-group="${key}"]`)?.scrollIntoView({ block: 'start' })
+  }
+  return {
+    visible: items.slice(start, start + pageSize),
+    footer: pages > 1 && <div className="compare-page-footer">
+      <span>{start + 1}–{Math.min(start + pageSize, items.length)} of {items.length}</span>
+      <div className="inline">
+        <button className="action square" type="button" aria-label={`Previous ${key} page`}
+          disabled={page === 1} onClick={() => move(page - 1)}><ChevronLeft size={16} /></button>
+        <span>Page {page} of {pages}</span>
+        <button className="action square" type="button" aria-label={`Next ${key} page`}
+          disabled={page === pages} onClick={() => move(page + 1)}><ChevronRight size={16} /></button>
+      </div>
+    </div>,
+  }
 }
 
 function targetKey(value: string) {
@@ -97,6 +122,12 @@ function money(value: number) {
   return '$' + value.toFixed(2)
 }
 
+function newestObservation(a: FindingRef, b: FindingRef) {
+  if (!!a.finding.timestamp !== !!b.finding.timestamp) return a.finding.timestamp ? -1 : 1
+  return (b.finding.timestamp || '').localeCompare(a.finding.timestamp || '') ||
+    (b.run.startTime || '').localeCompare(a.run.startTime || '')
+}
+
 function FindingRow({ item, href, note }: { item: FindingRef; href: string; note?: string }) {
   const { run, finding } = item
   return <div className="compare-finding">
@@ -119,15 +150,20 @@ export function Compare({ run, runs, route }: { run: Run; runs: Run[]; route: Ro
   const complete = baseline?.status === 'completed' && run.status === 'completed' &&
     baseline.coverage.complete === true && run.coverage.complete === true
   const findingHref = (item: FindingRef) => {
-    const options = new URLSearchParams({ from: 'run' })
-    if (route.params.get('from') === 'runs' && route.params.get('return'))
-      options.set('return', route.params.get('return')!)
+    const options = new URLSearchParams({
+      from: 'compare', compareRun: run.id, compareReturn: route.params.toString(),
+    })
     return runHref(item.run.id, 'findings', item.finding.id) + '?' + options
   }
 
   if (!baseline || !result) return <Empty title="No comparable scan yet">
     A comparison needs an earlier dated run with the same complete target set.
   </Empty>
+  const changedPage = comparisonPage([...result.changed].sort((a, b) =>
+    newestObservation(a.after, b.after)), 'changed', route)
+  const addedPage = comparisonPage([...result.added].sort(newestObservation), 'added', route)
+  const removedPage = comparisonPage([...result.removed].sort(newestObservation), 'removed', route)
+  const uncertainPage = comparisonPage([...result.uncertain].sort(newestObservation), 'uncertain', route)
 
   return <section className="compare-page" aria-label="Compare scans">
     <div className="card compare-selector">
@@ -135,7 +171,8 @@ export function Compare({ run, runs, route }: { run: Run; runs: Run[]; route: Ro
         <p>Current scan: <strong>{target(run)}</strong> · <Stamp time={run.startTime} /></p></div>
       <label>Earlier scan
         <select className="form-control form-control-caret" value={baseline.id}
-          onChange={event => route.update({ with: event.target.value })}>
+          onChange={event => route.update({ with: event.target.value,
+            changedPage: '', addedPage: '', removedPage: '', uncertainPage: '' })}>
           {candidates.map(other => <option key={other.id} value={other.id}>
             {other.startTime ? new Date(other.startTime).toLocaleString() : other.id} · {other.id}
           </option>)}
@@ -161,23 +198,23 @@ export function Compare({ run, runs, route }: { run: Run; runs: Run[]; route: Ro
         'One or both scans lack confirmed complete coverage. Missing findings are shown as not observed, not resolved.'}
       {' '}Findings without a stable fingerprint or CWE, method, and endpoint are grouped as uncertain.
     </p>
-    {!!result.changed.length && <div className="compare-group"><h3>Changed <span>{result.changed.length}</span></h3>
-      <div className="card compare-list">{result.changed.map(({ before, after, changes }) =>
+    {!!result.changed.length && <div className="compare-group" data-group="changed"><h3>Changed <span>{result.changed.length}</span></h3>
+      <div className="card compare-list">{changedPage.visible.map(({ before, after, changes }) =>
         <div key={after.finding.id} className="compare-change">
           <FindingRow item={after} href={findingHref(after)} note={`Changed: ${changes.join(', ')}`} />
           <small>Before: <a href={findingHref(before)}>{before.finding.title}</a>
             {' '}· {before.finding.severity}{before.finding.cvss != null && ` · CVSS ${before.finding.cvss}`}</small>
-        </div>)}</div></div>}
-    {!!result.added.length && <div className="compare-group"><h3>Newly observed <span>{result.added.length}</span></h3>
-      <div className="card compare-list">{result.added.map(item =>
-        <FindingRow key={item.finding.id} item={item} href={findingHref(item)} />)}</div></div>}
-    {!!result.removed.length && <div className="compare-group"><h3>{complete ? 'Resolved' : 'Not observed'} <span>{result.removed.length}</span></h3>
-      <div className="card compare-list">{result.removed.map(item =>
-        <FindingRow key={item.finding.id} item={item} href={findingHref(item)} />)}</div></div>}
-    {!!result.uncertain.length && <div className="compare-group"><h3>Uncertain identity <span>{result.uncertain.length}</span></h3>
+        </div>)}</div>{changedPage.footer}</div>}
+    {!!result.added.length && <div className="compare-group" data-group="added"><h3>Newly observed <span>{result.added.length}</span></h3>
+      <div className="card compare-list">{addedPage.visible.map(item =>
+        <FindingRow key={item.finding.id} item={item} href={findingHref(item)} />)}</div>{addedPage.footer}</div>}
+    {!!result.removed.length && <div className="compare-group" data-group="removed"><h3>{complete ? 'Resolved' : 'Not observed'} <span>{result.removed.length}</span></h3>
+      <div className="card compare-list">{removedPage.visible.map(item =>
+        <FindingRow key={item.finding.id} item={item} href={findingHref(item)} />)}</div>{removedPage.footer}</div>}
+    {!!result.uncertain.length && <div className="compare-group" data-group="uncertain"><h3>Uncertain identity <span>{result.uncertain.length}</span></h3>
       <p>These findings have too little identity information or share an identity with another finding. Review them manually.</p>
-      <div className="card compare-list">{result.uncertain.map((item, index) =>
-        <FindingRow key={item.run.id + '/' + item.finding.id + '/' + index} item={item} href={findingHref(item)} />)}</div></div>}
+      <div className="card compare-list">{uncertainPage.visible.map((item, index) =>
+        <FindingRow key={item.run.id + '/' + item.finding.id + '/' + index} item={item} href={findingHref(item)} />)}</div>{uncertainPage.footer}</div>}
     {!result.added.length && !result.removed.length && !result.changed.length && !result.uncertain.length &&
       <div className="card compare-empty">No finding differences. {result.unchanged} matched findings are unchanged.</div>}
   </section>

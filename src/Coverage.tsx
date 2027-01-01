@@ -103,6 +103,7 @@ export function Coverage({ run, route }: { run: Run, route: Route }) {
   const matching = items.filter(row => (!outcome || row.outcome === outcome) &&
     (!withHistory || showGaps || (history.get(coverageKey(row.item))?.length || 0) > 1) &&
     (!agent || row.agent === agent) && row.search.includes(needle))
+    .sort((a, b) => b.time.localeCompare(a.time) || a.index - b.index)
   const { visible, footer } = usePage(route, matching, showGaps ? 'gap' : 'surface')
 
   if (error) return <Empty title={hasFile(run, path) ? error : 'No coverage file for this run'}>

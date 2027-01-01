@@ -27,7 +27,7 @@ export function Findings({ runs, route, scope }: ListProps & { scope?: Run }) {
   const after = params.get('after') || ''
   const before = params.get('before') || ''
   const runId = params.get('run') || ''
-  const sort = params.get('sort') || 'severity'
+  const sort = params.get('sort') || 'date'
   const dir = params.get('order') === 'asc' ? 1 : -1
   const items = runs.flatMap(run => run.findings.map(finding => ({ run, finding })))
   const levels = [...new Set([...severities, ...items.map(item => item.finding.severity)])]
@@ -43,8 +43,14 @@ export function Findings({ runs, route, scope }: ListProps & { scope?: Run }) {
     [finding.id, finding.title, finding.endpoint, finding.target, finding.cwe,
       finding.confidence, finding.fixEffort, ...run.targets, run.id]
       .join(' ').toLowerCase().includes(query.toLowerCase().trim())
-  ).sort(({ finding: a }, { finding: b }) => {
-    if (sort === 'date') return dir * (a.timestamp || '').localeCompare(b.timestamp || '')
+  ).sort(({ run: runA, finding: a }, { run: runB, finding: b }) => {
+    if (sort === 'date') {
+      // An undated observation should never appear newer than one with a
+      // recorded discovery time, regardless of sort direction.
+      if (!!a.timestamp !== !!b.timestamp) return a.timestamp ? -1 : 1
+      return dir * ((a.timestamp || '').localeCompare(b.timestamp || '') ||
+        (runA.startTime || '').localeCompare(runB.startTime || ''))
+    }
     if (sort === 'cvss') return dir * ((a.cvss ?? -1) - (b.cvss ?? -1))
     if (sort === 'title') return dir * a.title.localeCompare(b.title)
     return dir * (levels.indexOf(b.severity) - levels.indexOf(a.severity) || (a.cvss ?? 0) - (b.cvss ?? 0))
@@ -86,11 +92,11 @@ export function Findings({ runs, route, scope }: ListProps & { scope?: Run }) {
       <div className="card table-panel">
         <table className="table data-table findings-table">
           <thead><tr>
-            <SortHead name="severity" defaultKey="severity" route={route}>Severity</SortHead>
+            <SortHead name="severity" route={route}>Severity</SortHead>
             <SortHead name="title" route={route}>Finding</SortHead>
             {!scope && <th className="origin-col">Target</th>}
             <SortHead name="cvss" route={route}>CVSS</SortHead>
-            <SortHead name="date" route={route} className="date-col">Found</SortHead>
+            <SortHead name="date" defaultKey="date" route={route} className="date-col">Found</SortHead>
             <th className="go-col" />
           </tr></thead>
           <tbody>{visible.map(({ run, finding: f }) => {
@@ -118,6 +124,8 @@ export function Reports({ runs, route }: ListProps) {
   const query = route.params.get('q') || ''
   const reports = runs.filter(r => r.hasSummary || hasFile(r, reportPath))
   const filtered = reports.filter(r => [...r.targets, r.name, r.id].join(' ').toLowerCase().includes(query.toLowerCase().trim()))
+    .sort((a, b) => (b.endTime || b.startTime || '').localeCompare(a.endTime || a.startTime || '') ||
+      a.id.localeCompare(b.id))
   const { visible, footer } = usePage(route, filtered, 'report')
   return <>
     <div className="toolbar">
@@ -172,7 +180,10 @@ export function RunDetail({ run, runs = [run], route, refresh }: {
   previous.delete('from')
   previous.delete('return')
   previous.delete('with')
+  const compareRun = route.params.get('compareRun') || run.id
+  const compareReturn = route.params.get('compareReturn') || ''
   const [back, label] = from === 'findings' ? ['#/findings','All findings'] :
+    from === 'compare' ? [runHref(compareRun, 'compare'), 'Compare scans'] :
     from === 'run' ? [runHref(run.id),'Run findings'] :
     from === 'reports' ? ['#/reports','Reports'] : ['#/runs','Scan runs']
   const runReturn = new URLSearchParams(previous)
@@ -180,7 +191,8 @@ export function RunDetail({ run, runs = [run], route, refresh }: {
     runReturn.set('from', 'runs')
     runReturn.set('return', returnQuery)
   }
-  const backSearch = from === 'runs' ? returnQuery :
+  const backSearch = from === 'compare' ? compareReturn :
+    from === 'runs' ? returnQuery :
     from === 'run' && returnQuery ? runReturn.toString() :
     from && previous.size ? previous.toString() : ''
   const tabHref = (id: string) => {
